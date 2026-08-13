@@ -62,35 +62,27 @@
     dest: "{{ cloud1_app_dir }}/.env"
     mode: "0600"
 
-- name: Pull container images
-  ansible.builtin.command: docker compose --profile cli pull
-  args:
-    chdir: "{{ cloud1_app_dir }}"
-  register: compose_pull
-  changed_when: >-
-    'Pulled' in compose_pull.stdout
-    or 'Downloaded' in compose_pull.stdout
-    or 'Pulled' in compose_pull.stderr
-
-- name: Start the stack
-  ansible.builtin.command: docker compose up -d --remove-orphans
-  args:
-    chdir: "{{ cloud1_app_dir }}"
+- name: Pull images and start the stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ cloud1_app_dir }}"
+    project_name: cloud1
+    state: present
+    pull: missing
+    remove_orphans: true
+    wait: true
+    wait_timeout: 180
   register: compose_up
-  changed_when: >-
-    compose_up.rc == 0 and (
-      'Created' in compose_up.stdout or
-      'Started' in compose_up.stdout or
-      'Recreated' in compose_up.stdout or
-      'Created' in compose_up.stderr or
-      'Started' in compose_up.stderr or
-      'Recreated' in compose_up.stderr
-    )
 
 - name: Reload nginx so bind-mounted routing config is applied
-  ansible.builtin.command: docker compose exec -T nginx nginx -s reload
-  args:
-    chdir: "{{ cloud1_app_dir }}"
+  community.docker.docker_compose_v2_exec:
+    project_src: "{{ cloud1_app_dir }}"
+    project_name: cloud1
+    service: nginx
+    argv:
+      - nginx
+      - -s
+      - reload
+    tty: false
   register: nginx_reload
   retries: 12
   delay: 2

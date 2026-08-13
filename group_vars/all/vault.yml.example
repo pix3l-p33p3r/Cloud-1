@@ -1,11 +1,12 @@
 ---
-# Copy to vault.yml, replace every CHANGE_ME value, then optionally encrypt:
+# Copy to vault.yml, fill secrets, then encrypt. vault.yml is gitignored.
 #
 #   cp group_vars/all/vault.yml.example group_vars/all/vault.yml
-#   ./scripts/init-secrets.sh          # fills random passwords (optional)
+#   ./scripts/init-secrets.sh
 #   ansible-vault encrypt group_vars/all/vault.yml
 #
-# vault.yml is gitignored. Never commit real passwords.
+# Deploy with: ansible-playbook -i inventory/hosts.ini playbook.yml --ask-vault-pass
+# Never commit vault.yml, passwords, or real IPs.
 
 vault_mysql_root_password: "CHANGE_ME_MYSQL_ROOT"
 vault_mysql_database: "wordpress"

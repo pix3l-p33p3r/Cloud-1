@@ -6,22 +6,44 @@
     delay: 2
     timeout: 60
 
-- name: Ensure site containers are running
+- name: Collect host TCP listeners
   ansible.builtin.command:
     argv:
-      - docker
-      - inspect
-      - -f
-      - "{{ '{{.State.Status}}' }}"
-      - "{{ item }}"
-  loop:
-    - cloud1-nginx
-    - cloud1-wordpress
-    - cloud1-mariadb
-    - cloud1-phpmyadmin
-  register: ctr_status
-  failed_when: ctr_status.stdout != "running"
+      - ss
+      - -tlnp
+  register: ss_tlnp
   changed_when: false
+
+- name: MariaDB must not be published on the host
+  ansible.builtin.assert:
+    that:
+      - "':3306' not in ss_tlnp.stdout"
+    fail_msg: >-
+      Port 3306 is listening on the host. Docker published ports bypass UFW.
+      Only nginx may publish 80/443. ss -tlnp output:
+      {{ ss_tlnp.stdout }}
+
+- name: Site containers must be running
+  ansible.builtin.assert:
+    that:
+      - item.State == "running"
+    fail_msg: "Container for service {{ item.Service }} is {{ item.State }}"
+  loop: "{{ compose_up.containers }}"
+  loop_control:
+    label: "{{ item.Service | default(item.Name) }}"
+  when: item.Service | default('') != "wpcli"
+
+- name: Only nginx may publish host ports
+  ansible.builtin.assert:
+    that:
+      - item.Service == "nginx" or ('0.0.0.0:' not in (item.Ports | default('') | string))
+    fail_msg: >-
+      Service {{ item.Service }} published host ports {{ item.Ports | default(item.Publishers) }}.
+      Only nginx may bind 80/443.
+  loop: "{{ compose_up.containers }}"
+  loop_control:
+    label: "{{ item.Service | default(item.Name) }}"
+  when: item.Service | default('') != "wpcli"
 
 - name: Verify HTTP redirects to HTTPS
   ansible.builtin.uri:
@@ -30,7 +52,6 @@
     status_code: [301, 302]
     headers:
       Host: "{{ cloud1_public_host }}"
-  register: http_redirect
 
 - name: Verify WordPress over HTTPS
   ansible.builtin.uri:
@@ -47,11 +68,3 @@
     status_code: [200, 301, 302]
     headers:
       Host: "{{ cloud1_public_host }}"
-
-- name: Confirm MariaDB is not published on the host
-  ansible.builtin.command: docker compose port mariadb 3306
-  args:
-    chdir: "{{ cloud1_app_dir }}"
-  register: mariadb_published
-  failed_when: mariadb_published.rc == 0
-  changed_when: false

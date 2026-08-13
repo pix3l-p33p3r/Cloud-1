@@ -1,0 +1,56 @@
+---
+- name: Deploy Cloud-1 WordPress stack
+  hosts: cloud1
+  become: true
+  gather_facts: true
+  pre_tasks:
+    - name: Require a Debian-family target (Ubuntu 20.04 subject, 22.04-like also works)
+      ansible.builtin.assert:
+        that:
+          - ansible_os_family == "Debian"
+        fail_msg: >-
+          Subject v7.1 targets Ubuntu 20.04 LTS-like (SSH + Python). Ubuntu 22.04-like
+          is also supported. Other Debian-family releases may work via the same Docker repo.
+
+    - name: Require secrets from an Ansible Vault file
+      ansible.builtin.assert:
+        that:
+          - vault_mysql_root_password is defined
+          - vault_mysql_database is defined
+          - vault_mysql_user is defined
+          - vault_mysql_password is defined
+          - vault_wp_admin_user is defined
+          - vault_wp_admin_password is defined
+          - vault_wp_admin_email is defined
+          - vault_mysql_root_password | length >= 8
+          - vault_mysql_password | length >= 8
+          - vault_wp_admin_password | length >= 8
+          - "'CHANGE_ME' not in vault_mysql_root_password"
+          - "'CHANGE_ME' not in vault_mysql_password"
+          - "'CHANGE_ME' not in vault_wp_admin_password"
+        fail_msg: >-
+          Missing or placeholder secrets. Copy group_vars/all/vault.yml.example
+          to group_vars/all/vault.yml, run ./scripts/init-secrets.sh, then
+          ansible-vault encrypt group_vars/all/vault.yml. Never commit vault.yml.
+
+    - name: Reject documentation TEST-NET inventory placeholders
+      ansible.builtin.assert:
+        that:
+          - ansible_host is not match('^192\\.0\\.2\\.')
+          - ansible_host is not match('^198\\.51\\.100\\.')
+          - ansible_host is not match('^203\\.0\\.113\\.')
+        fail_msg: >-
+          Replace the RFC 5737 documentation addresses in inventory/hosts.ini
+          with the IPv4 of a VM you already have. Do not commit real IPs.
+
+    - name: Require a domain when TLS mode is letsencrypt
+      ansible.builtin.assert:
+        that:
+          - cloud1_domain | length > 0
+        fail_msg: cloud1_tls_mode=letsencrypt requires cloud1_domain to be set.
+      when: cloud1_tls_mode == "letsencrypt"
+  roles:
+    - common
+    - docker
+    - firewall
+    - app

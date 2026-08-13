@@ -1,0 +1,27 @@
+#!/bin/sh
+# Docker publishes ports via its own iptables chain, which bypasses UFW.
+# Restrict forwarded traffic from the public NIC to HTTP/HTTPS only.
+set -eu
+
+IFACE="{{ ansible_default_ipv4.interface | default('eth0') }}"
+CHAIN="DOCKER-USER"
+
+i=0
+while ! iptables -L "${CHAIN}" >/dev/null 2>&1; do
+  i=$((i + 1))
+  if [ "${i}" -gt 30 ]; then
+    echo "DOCKER-USER chain not found; is Docker running?" >&2
+    exit 1
+  fi
+  sleep 1
+done
+
+insert_if_missing() {
+  iptables -C "${CHAIN}" "$@" 2>/dev/null || iptables -I "${CHAIN}" "$@"
+}
+
+# Insert DROP first, then ACCEPT rules above it (-I prepends).
+insert_if_missing -i "${IFACE}" -j DROP
+insert_if_missing -i "${IFACE}" -p tcp --dport 443 -j ACCEPT
+insert_if_missing -i "${IFACE}" -p tcp --dport 80 -j ACCEPT
+insert_if_missing -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT

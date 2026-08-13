@@ -1,34 +1,59 @@
 ---
-# UFW is configured with the command module so the playbook does not depend
-# on ansible.posix. Docker publishes only 80/443; 3306 is never mapped.
+# UFW does not control Docker-published ports (DOCKER chain bypass).
+# Only nginx publishes 80/443; this role also filters DOCKER-USER.
 
 - name: Set UFW default incoming policy to deny
-  ansible.builtin.command: ufw default deny incoming
-  register: ufw_in
-  changed_when: "'Default incoming policy changed' in ufw_in.stdout"
+  community.general.ufw:
+    direction: incoming
+    default: deny
 
 - name: Set UFW default outgoing policy to allow
-  ansible.builtin.command: ufw default allow outgoing
-  register: ufw_out
-  changed_when: "'Default outgoing policy changed' in ufw_out.stdout"
+  community.general.ufw:
+    direction: outgoing
+    default: allow
 
 - name: Allow SSH
-  ansible.builtin.command: "ufw allow {{ item }}/tcp"
+  community.general.ufw:
+    rule: allow
+    port: "{{ item }}"
+    proto: tcp
   loop: "{{ [22, (ansible_port | default(22) | int)] | unique }}"
-  register: ufw_ssh
-  changed_when: "'added' in ufw_ssh.stdout | lower or 'rules updated' in ufw_ssh.stdout | lower"
 
 - name: Allow HTTP
-  ansible.builtin.command: ufw allow 80/tcp
-  register: ufw_http
-  changed_when: "'added' in ufw_http.stdout | lower or 'rules updated' in ufw_http.stdout | lower"
+  community.general.ufw:
+    rule: allow
+    port: "80"
+    proto: tcp
 
 - name: Allow HTTPS
-  ansible.builtin.command: ufw allow 443/tcp
-  register: ufw_https
-  changed_when: "'added' in ufw_https.stdout | lower or 'rules updated' in ufw_https.stdout | lower"
+  community.general.ufw:
+    rule: allow
+    port: "443"
+    proto: tcp
 
-- name: Enable UFW without an interactive prompt
-  ansible.builtin.command: ufw --force enable
-  register: ufw_enable
-  changed_when: "'enabled' in ufw_enable.stdout | lower"
+- name: Enable UFW
+  community.general.ufw:
+    state: enabled
+
+- name: Install DOCKER-USER filter script
+  ansible.builtin.template:
+    src: cloud1-docker-filter.sh.j2
+    dest: /usr/local/sbin/cloud1-docker-filter
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install DOCKER-USER filter systemd unit
+  ansible.builtin.copy:
+    src: cloud1-docker-filter.service
+    dest: /etc/systemd/system/cloud1-docker-filter.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Enable and apply the DOCKER-USER filter after Docker
+  ansible.builtin.systemd:
+    name: cloud1-docker-filter
+    enabled: true
+    state: started
+    daemon_reload: true

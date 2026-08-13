@@ -40,5 +40,5 @@ with open(dest, "w", encoding="utf-8") as handle:
     handle.write(text)
 
 print(f"Wrote {dest} with generated passwords.")
-print("Optional: ansible-vault encrypt group_vars/all/vault.yml")
+print("Encrypt with: ansible-vault encrypt group_vars/all/vault.yml")
 PY

@@ -35,9 +35,15 @@
     mode: "0600"
 
 - name: Reload nginx to pick up Let's Encrypt certificates
-  ansible.builtin.command: docker compose exec -T nginx nginx -s reload
-  args:
-    chdir: "{{ cloud1_app_dir }}"
+  community.docker.docker_compose_v2_exec:
+    project_src: "{{ cloud1_app_dir }}"
+    project_name: cloud1
+    service: nginx
+    argv:
+      - nginx
+      - -s
+      - reload
+    tty: false
   changed_when: true
 
 - name: Install a weekly certbot renew job
