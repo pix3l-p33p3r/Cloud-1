@@ -1,0 +1,60 @@
+---
+- name: Wait until WordPress has written wp-config.php
+  ansible.builtin.wait_for:
+    path: "{{ cloud1_data_dir }}/wordpress/wp-config.php"
+    timeout: 180
+
+- name: Wait until MariaDB is healthy
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - -f
+      - "{{ '{{.State.Health.Status}}' }}"
+      - cloud1-mariadb
+  register: mariadb_health
+  changed_when: false
+  retries: 36
+  delay: 5
+  until: mariadb_health.stdout == "healthy"
+
+- name: Check whether WordPress is already installed
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - run
+      - --rm
+      - wpcli
+      - wp
+      - core
+      - is-installed
+    chdir: "{{ cloud1_app_dir }}"
+  register: wp_installed
+  failed_when: wp_installed.rc not in [0, 1]
+  changed_when: false
+  retries: 20
+  delay: 5
+  until: wp_installed.rc in [0, 1]
+
+- name: Install WordPress core
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - run
+      - --rm
+      - wpcli
+      - wp
+      - core
+      - install
+      - "--url={{ cloud1_public_url }}"
+      - "--title={{ cloud1_wp_title }}"
+      - "--admin_user={{ vault_wp_admin_user }}"
+      - "--admin_password={{ vault_wp_admin_password }}"
+      - "--admin_email={{ vault_wp_admin_email }}"
+      - --skip-email
+    chdir: "{{ cloud1_app_dir }}"
+  when: wp_installed.rc != 0
+  register: wp_core_install
+  changed_when: "'Success' in wp_core_install.stdout"

@@ -1,0 +1,24 @@
+---
+# Non-secret defaults. Passwords live in vault.yml (see vault.yml.example).
+
+cloud1_app_dir: /opt/cloud-1
+cloud1_data_dir: /var/lib/cloud-1
+
+# Leave empty to use the inventory ansible_host (IP) in URLs and the TLS CN.
+# Set to a DuckDNS (or other) hostname when you have a domain pointing at the VM.
+cloud1_domain: ""
+
+# Optional extra hostname that serves phpMyAdmin at / (path /phpmyadmin/ always works).
+# Requires a DNS record. Example: pma.example.duckdns.org
+cloud1_pma_hostname: ""
+
+# selfsigned (default, works without a domain) or letsencrypt (requires cloud1_domain).
+cloud1_tls_mode: selfsigned
+
+cloud1_wp_title: Cloud-1
+cloud1_pma_path: /phpmyadmin/
+
+docker_arch_map:
+  x86_64: amd64
+  aarch64: arm64
+  armv7l: armhf

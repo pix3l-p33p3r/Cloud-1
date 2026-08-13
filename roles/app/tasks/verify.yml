@@ -1,0 +1,57 @@
+---
+- name: Wait for nginx to listen on HTTPS
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 443
+    delay: 2
+    timeout: 60
+
+- name: Ensure site containers are running
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - -f
+      - "{{ '{{.State.Status}}' }}"
+      - "{{ item }}"
+  loop:
+    - cloud1-nginx
+    - cloud1-wordpress
+    - cloud1-mariadb
+    - cloud1-phpmyadmin
+  register: ctr_status
+  failed_when: ctr_status.stdout != "running"
+  changed_when: false
+
+- name: Verify HTTP redirects to HTTPS
+  ansible.builtin.uri:
+    url: http://127.0.0.1/
+    follow_redirects: none
+    status_code: [301, 302]
+    headers:
+      Host: "{{ cloud1_public_host }}"
+  register: http_redirect
+
+- name: Verify WordPress over HTTPS
+  ansible.builtin.uri:
+    url: https://127.0.0.1/
+    validate_certs: false
+    status_code: [200, 301, 302]
+    headers:
+      Host: "{{ cloud1_public_host }}"
+
+- name: Verify phpMyAdmin over HTTPS
+  ansible.builtin.uri:
+    url: https://127.0.0.1{{ cloud1_pma_path }}
+    validate_certs: false
+    status_code: [200, 301, 302]
+    headers:
+      Host: "{{ cloud1_public_host }}"
+
+- name: Confirm MariaDB is not published on the host
+  ansible.builtin.command: docker compose port mariadb 3306
+  args:
+    chdir: "{{ cloud1_app_dir }}"
+  register: mariadb_published
+  failed_when: mariadb_published.rc == 0
+  changed_when: false

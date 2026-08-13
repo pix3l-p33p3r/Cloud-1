@@ -1,0 +1,34 @@
+---
+# UFW is configured with the command module so the playbook does not depend
+# on ansible.posix. Docker publishes only 80/443; 3306 is never mapped.
+
+- name: Set UFW default incoming policy to deny
+  ansible.builtin.command: ufw default deny incoming
+  register: ufw_in
+  changed_when: "'Default incoming policy changed' in ufw_in.stdout"
+
+- name: Set UFW default outgoing policy to allow
+  ansible.builtin.command: ufw default allow outgoing
+  register: ufw_out
+  changed_when: "'Default outgoing policy changed' in ufw_out.stdout"
+
+- name: Allow SSH
+  ansible.builtin.command: "ufw allow {{ item }}/tcp"
+  loop: "{{ [22, (ansible_port | default(22) | int)] | unique }}"
+  register: ufw_ssh
+  changed_when: "'added' in ufw_ssh.stdout | lower or 'rules updated' in ufw_ssh.stdout | lower"
+
+- name: Allow HTTP
+  ansible.builtin.command: ufw allow 80/tcp
+  register: ufw_http
+  changed_when: "'added' in ufw_http.stdout | lower or 'rules updated' in ufw_http.stdout | lower"
+
+- name: Allow HTTPS
+  ansible.builtin.command: ufw allow 443/tcp
+  register: ufw_https
+  changed_when: "'added' in ufw_https.stdout | lower or 'rules updated' in ufw_https.stdout | lower"
+
+- name: Enable UFW without an interactive prompt
+  ansible.builtin.command: ufw --force enable
+  register: ufw_enable
+  changed_when: "'enabled' in ufw_enable.stdout | lower"

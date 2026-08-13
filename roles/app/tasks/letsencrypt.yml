@@ -1,0 +1,53 @@
+---
+- name: Install certbot
+  ansible.builtin.apt:
+    name: certbot
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Request a Let's Encrypt certificate via webroot
+  ansible.builtin.command: >-
+    certbot certonly --webroot
+    --webroot-path {{ cloud1_data_dir }}/wordpress
+    --agree-tos --non-interactive --keep-until-expiring
+    -m {{ vault_letsencrypt_email | default(vault_wp_admin_email) }}
+    -d {{ cloud1_domain }}
+  args:
+    creates: "/etc/letsencrypt/live/{{ cloud1_domain }}/fullchain.pem"
+
+- name: Install the Let's Encrypt full chain for nginx
+  ansible.builtin.copy:
+    src: "/etc/letsencrypt/live/{{ cloud1_domain }}/fullchain.pem"
+    dest: "{{ cloud1_data_dir }}/certs/fullchain.pem"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the Let's Encrypt private key for nginx
+  ansible.builtin.copy:
+    src: "/etc/letsencrypt/live/{{ cloud1_domain }}/privkey.pem"
+    dest: "{{ cloud1_data_dir }}/certs/privkey.pem"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Reload nginx to pick up Let's Encrypt certificates
+  ansible.builtin.command: docker compose exec -T nginx nginx -s reload
+  args:
+    chdir: "{{ cloud1_app_dir }}"
+  changed_when: true
+
+- name: Install a weekly certbot renew job
+  ansible.builtin.cron:
+    name: cloud1-certbot-renew
+    weekday: "1"
+    hour: "3"
+    minute: "17"
+    job: >-
+      certbot renew --quiet --deploy-hook
+      'cp /etc/letsencrypt/live/{{ cloud1_domain }}/fullchain.pem {{ cloud1_data_dir }}/certs/fullchain.pem
+      && cp /etc/letsencrypt/live/{{ cloud1_domain }}/privkey.pem {{ cloud1_data_dir }}/certs/privkey.pem
+      && docker compose --project-directory {{ cloud1_app_dir }} exec -T nginx nginx -s reload'
