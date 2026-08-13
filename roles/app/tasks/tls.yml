@@ -1,0 +1,32 @@
+---
+- name: Build subjectAltName for the self-signed certificate
+  ansible.builtin.set_fact:
+    cloud1_cert_san: "{{ ('IP:' + cloud1_public_host) if cloud1_public_host is match('^[0-9.]+$') else ('DNS:' + cloud1_public_host + ',IP:' + cloud1_tls_ip) }}"
+
+- name: Generate a self-signed TLS certificate
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - req
+      - -x509
+      - -nodes
+      - -newkey
+      - rsa:2048
+      - -days
+      - "365"
+      - -keyout
+      - "{{ cloud1_data_dir }}/certs/privkey.pem"
+      - -out
+      - "{{ cloud1_data_dir }}/certs/fullchain.pem"
+      - -subj
+      - "/CN={{ cloud1_public_host }}"
+      - -addext
+      - "subjectAltName={{ cloud1_cert_san }}"
+    creates: "{{ cloud1_data_dir }}/certs/fullchain.pem"
+
+- name: Restrict permissions on the TLS private key
+  ansible.builtin.file:
+    path: "{{ cloud1_data_dir }}/certs/privkey.pem"
+    owner: root
+    group: root
+    mode: "0600"

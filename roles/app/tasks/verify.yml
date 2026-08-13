@@ -1,0 +1,90 @@
+---
+- name: Wait for nginx to listen on HTTPS
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 443
+    delay: 2
+    timeout: 60
+
+- name: Collect host TCP listeners
+  ansible.builtin.command:
+    argv:
+      - ss
+      - -tlnp
+  register: ss_tlnp
+  changed_when: false
+
+- name: MariaDB must not be published on the host
+  ansible.builtin.assert:
+    that:
+      - "':3306' not in ss_tlnp.stdout"
+    fail_msg: >-
+      Port 3306 is listening on the host. Docker published ports bypass UFW.
+      Only nginx may publish 80/443. ss -tlnp output:
+      {{ ss_tlnp.stdout }}
+
+- name: Site containers must be running
+  ansible.builtin.assert:
+    that:
+      - item.State == "running"
+    fail_msg: "Container for service {{ item.Service }} is {{ item.State }}"
+  loop: "{{ compose_up.containers }}"
+  loop_control:
+    label: "{{ item.Service | default(item.Name) }}"
+  when: item.Service | default('') != "wpcli"
+
+- name: Only nginx may publish host ports
+  ansible.builtin.assert:
+    that:
+      - item.Service == "nginx" or ('0.0.0.0:' not in (item.Ports | default('') | string))
+    fail_msg: >-
+      Service {{ item.Service }} published host ports {{ item.Ports | default(item.Publishers) }}.
+      Only nginx may bind 80/443.
+  loop: "{{ compose_up.containers }}"
+  loop_control:
+    label: "{{ item.Service | default(item.Name) }}"
+  when: item.Service | default('') != "wpcli"
+
+- name: Verify HTTP redirects to HTTPS
+  ansible.builtin.uri:
+    url: http://127.0.0.1/
+    follow_redirects: none
+    status_code: [301, 302]
+    headers:
+      Host: "{{ cloud1_public_host }}"
+
+- name: Verify WordPress over HTTPS
+  ansible.builtin.uri:
+    url: https://127.0.0.1/
+    validate_certs: false
+    status_code: [200, 301, 302]
+    headers:
+      Host: "{{ cloud1_public_host }}"
+
+- name: Verify phpMyAdmin over HTTPS
+  ansible.builtin.uri:
+    url: https://127.0.0.1{{ cloud1_pma_path }}
+    validate_certs: false
+    status_code: [200, 301, 302]
+    headers:
+      Host: "{{ cloud1_public_host }}"
+
+- name: GET phpMyAdmin index.php
+  ansible.builtin.uri:
+    url: https://127.0.0.1{{ cloud1_pma_path }}index.php
+    validate_certs: false
+    return_content: true
+    status_code: [200]
+    headers:
+      Host: "{{ cloud1_public_host }}"
+  register: pma_index
+
+- name: phpMyAdmin index.php must be phpMyAdmin, not a WordPress 404
+  ansible.builtin.assert:
+    that:
+      - "'phpMyAdmin' in pma_index.content"
+      - pma_index.content is not search('That page can')
+    fail_msg: >-
+      /phpmyadmin/index.php did not return a phpMyAdmin page. A 200 on
+      /phpmyadmin/ alone is not enough — regex location ~ \.php$ may be
+      stealing the login. Need location ^~ /phpmyadmin/.
