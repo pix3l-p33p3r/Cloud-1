@@ -4,6 +4,44 @@
   become: true
   gather_facts: true
   pre_tasks:
+    - name: Require community.docker.docker_compose_v2
+      ansible.builtin.command:
+        argv:
+          - ansible-doc
+          - -t
+          - module
+          - community.docker.docker_compose_v2
+      delegate_to: localhost
+      become: false
+      run_once: true
+      changed_when: false
+      failed_when: false
+      register: cloud1_doc_compose
+
+    - name: Require community.general.ufw
+      ansible.builtin.command:
+        argv:
+          - ansible-doc
+          - -t
+          - module
+          - community.general.ufw
+      delegate_to: localhost
+      become: false
+      run_once: true
+      changed_when: false
+      failed_when: false
+      register: cloud1_doc_ufw
+
+    - name: Fail fast if Ansible collections are missing
+      ansible.builtin.assert:
+        that:
+          - cloud1_doc_compose.rc | default(1) == 0
+          - cloud1_doc_ufw.rc | default(1) == 0
+        fail_msg: >-
+          community.docker.docker_compose_v2 and/or community.general.ufw are not
+          available. From the repo root run: make galaxy
+          (ansible-galaxy collection install -r requirements.yml -p ./collections)
+
     - name: Require a Debian-family target (Ubuntu 20.04 subject, 22.04-like also works)
       ansible.builtin.assert:
         that:
@@ -22,16 +60,25 @@
           - vault_wp_admin_user is defined
           - vault_wp_admin_password is defined
           - vault_wp_admin_email is defined
+          - vault_wp_user is defined
+          - vault_wp_user_password is defined
+          - vault_wp_user_email is defined
           - vault_mysql_root_password | length >= 8
           - vault_mysql_password | length >= 8
           - vault_wp_admin_password | length >= 8
+          - vault_wp_user_password | length >= 8
           - "'CHANGE_ME' not in vault_mysql_root_password"
           - "'CHANGE_ME' not in vault_mysql_password"
           - "'CHANGE_ME' not in vault_wp_admin_password"
+          - "'CHANGE_ME' not in vault_wp_user_password"
+          - vault_wp_admin_user | lower != "admin"
+          - vault_wp_user | lower != "admin"
         fail_msg: >-
-          Missing or placeholder secrets. Copy group_vars/all/vault.yml.example
-          to group_vars/all/vault.yml, run ./scripts/init-secrets.sh, then
+          Missing or placeholder secrets, or WordPress admin/author username is
+          'admin'. Copy group_vars/all/vault.yml.example to
+          group_vars/all/vault.yml, run ./scripts/init-secrets.sh, then
           ansible-vault encrypt group_vars/all/vault.yml. Never commit vault.yml.
+        quiet: true
 
     - name: Reject documentation TEST-NET inventory placeholders
       ansible.builtin.assert:

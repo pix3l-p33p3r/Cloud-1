@@ -68,3 +68,23 @@
     status_code: [200, 301, 302]
     headers:
       Host: "{{ cloud1_public_host }}"
+
+- name: GET phpMyAdmin index.php
+  ansible.builtin.uri:
+    url: https://127.0.0.1{{ cloud1_pma_path }}index.php
+    validate_certs: false
+    return_content: true
+    status_code: [200]
+    headers:
+      Host: "{{ cloud1_public_host }}"
+  register: pma_index
+
+- name: phpMyAdmin index.php must be phpMyAdmin, not a WordPress 404
+  ansible.builtin.assert:
+    that:
+      - "'phpMyAdmin' in pma_index.content"
+      - pma_index.content is not search('That page can')
+    fail_msg: >-
+      /phpmyadmin/index.php did not return a phpMyAdmin page. A 200 on
+      /phpmyadmin/ alone is not enough — regex location ~ \.php$ may be
+      stealing the login. Need location ^~ /phpmyadmin/.

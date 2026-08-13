@@ -53,7 +53,7 @@ posts, users, media, and the database survive a reboot.
 | Parallel multi-host | `inventory/hosts.example.ini` has two hosts; `forks = 10`. |
 | Ubuntu 20.04 LTS-like, SSH + Python | Subject v7.1 target. Playbook also works on 22.04-like. Nothing else preinstalled. |
 | Database not on the internet | MariaDB/phpMyAdmin publish **no** host ports. `ss -tlnp` must not show `:3306`. |
-| WordPress + phpMyAdmin + SQL | Same MariaDB for WP and PMA. wp-cli completes the WP install. |
+| WordPress + phpMyAdmin + SQL | Same MariaDB for WP and PMA. wp-cli installs WP, creates an author, sets `home`/`siteurl`. Admin username is not `admin`. |
 | TLS | Self-signed by default; HTTP 301 → HTTPS. Let's Encrypt optional with a domain. |
 | URL routing | `/` → WordPress php-fpm; `/phpmyadmin/` → PMA (`location ^~` so regex `.php` cannot steal PMA). |
 
@@ -81,7 +81,7 @@ This repository does not include Terraform and does not provision cloud VMs.
 **Control node** (your laptop or workstation):
 
 - Ansible 2.12+ (`sudo apt install ansible` or `pip3 install ansible`)
-- Collections from `requirements.yml`: `community.docker`, `community.general`
+- Collections from `requirements.yml`: `community.docker`, `community.general` (`make galaxy`; the playbook fails fast if they are missing)
 - SSH access to the target
 
 **Target** (subject v7.1 assumptions):
@@ -123,7 +123,8 @@ After a successful run:
 
 - WordPress: `https://<IP>/` (self-signed certificate — accept the browser warning)
 - phpMyAdmin: `https://<IP>/phpmyadmin/`
-- WordPress admin: `https://<IP>/wp-admin/` (`vault_wp_admin_user` / password)
+- WordPress admin: `https://<IP>/wp-admin/` (`vault_wp_admin_user` / password; not `admin`)
+- WordPress author: `vault_wp_user` / password (created by wp-cli)
 - phpMyAdmin login: `vault_mysql_user` / `vault_mysql_password` (or MariaDB root)
 
 Never commit `inventory/hosts.ini`, `group_vars/all/vault.yml`, passwords, or

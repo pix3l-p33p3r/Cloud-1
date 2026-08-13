@@ -48,4 +48,10 @@ for url in https://127.0.0.1/phpmyadmin/ https://127.0.0.1/phpmyadmin/index.php;
   ok "${url} -> 200"
 done
 
+pma_body="$(curl -ksS --max-time 20 https://127.0.0.1/phpmyadmin/index.php)" \
+  || fail "cannot GET /phpmyadmin/index.php"
+echo "${pma_body}" | grep -q 'phpMyAdmin' \
+  || fail "/phpmyadmin/index.php body is not phpMyAdmin (WordPress 404? need location ^~ /phpmyadmin/)"
+ok "/phpmyadmin/index.php body is phpMyAdmin"
+
 echo "eval-check passed"

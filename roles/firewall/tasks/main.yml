@@ -1,16 +1,7 @@
 ---
 # UFW does not control Docker-published ports (DOCKER chain bypass).
 # Only nginx publishes 80/443; this role also filters DOCKER-USER.
-
-- name: Set UFW default incoming policy to deny
-  community.general.ufw:
-    direction: incoming
-    default: deny
-
-- name: Set UFW default outgoing policy to allow
-  community.general.ufw:
-    direction: outgoing
-    default: allow
+# Allow SSH before default-deny: some images already have UFW enabled.
 
 - name: Allow SSH
   community.general.ufw:
@@ -31,6 +22,16 @@
     port: "443"
     proto: tcp
 
+- name: Set UFW default incoming policy to deny
+  community.general.ufw:
+    direction: incoming
+    default: deny
+
+- name: Set UFW default outgoing policy to allow
+  community.general.ufw:
+    direction: outgoing
+    default: allow
+
 - name: Enable UFW
   community.general.ufw:
     state: enabled
@@ -50,6 +51,26 @@
     owner: root
     group: root
     mode: "0644"
+
+- name: Ensure docker.service drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/docker.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Re-apply DOCKER-USER after systemctl restart docker
+  ansible.builtin.copy:
+    src: cloud1-docker-filter.drop-in.conf
+    dest: /etc/systemd/system/docker.service.d/cloud1-docker-filter.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Reload systemd to pick up the Docker drop-in
+  ansible.builtin.systemd:
+    daemon_reload: true
 
 - name: Enable and apply the DOCKER-USER filter after Docker
   ansible.builtin.systemd:

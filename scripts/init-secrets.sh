@@ -33,6 +33,7 @@ for placeholder in (
     "CHANGE_ME_MYSQL_ROOT",
     "CHANGE_ME_MYSQL_USER",
     "CHANGE_ME_WP_ADMIN",
+    "CHANGE_ME_WP_AUTHOR",
 ):
     text = text.replace(placeholder, token())
 
