@@ -41,6 +41,41 @@ Site data is bind-mounted under `/srv/cloud-1/data/{wordpress,mariadb}` (certs
 alongside). Containers use `restart: always`, and Docker is enabled at boot, so
 posts, users, media, and the database survive a reboot.
 
+## Subject v7.1 → how we prove it
+
+| Subject requirement | How this repo proves it |
+| --- | --- |
+| Fully automated deploy | One playbook (`playbook.yml`). No manual Docker/apt on the VM. |
+| 1 process = 1 container | Four official images: nginx, php-fpm, MariaDB, phpMyAdmin. Original Compose, not Inception Dockerfiles. |
+| `docker-compose.yml` | `app/docker-compose.yml` (symlinked at repo root), copied to `/srv/cloud-1/app`. |
+| Restart after reboot | `restart: always` + `systemd enable docker`. Data bind-mounted under `/srv/cloud-1/data`. |
+| Persist images, users, posts, DB | WordPress and MariaDB directories survive reboot; create a post, reboot, check it. |
+| Parallel multi-host | `inventory/hosts.example.ini` has two hosts; `forks = 10`. |
+| Ubuntu 20.04 LTS-like, SSH + Python | Subject v7.1 target. Playbook also works on 22.04-like. Nothing else preinstalled. |
+| Database not on the internet | MariaDB/phpMyAdmin publish **no** host ports. `ss -tlnp` must not show `:3306`. |
+| WordPress + phpMyAdmin + SQL | Same MariaDB for WP and PMA. wp-cli completes the WP install. |
+| TLS | Self-signed by default; HTTP 301 → HTTPS. Let's Encrypt optional with a domain. |
+| URL routing | `/` → WordPress php-fpm; `/phpmyadmin/` → PMA (`location ^~` so regex `.php` cannot steal PMA). |
+
+After deploy, from your laptop:
+
+```bash
+ssh root@<IP> 'bash -s' < scripts/eval-check.sh
+```
+
+That script checks: no `:3306`, four site containers, WordPress HTTPS is not `install.php`, and both `/phpmyadmin/` and `/phpmyadmin/index.php` return 200.
+
+## Common public-repo traps
+
+Do **not** copy write-ups that vendor an Inception tree. Typical failures:
+
+- **Dumping Inception Dockerfiles / `nginx:42` tags** — the PDF forbids reusing those images. This repo uses official images and original Compose/nginx.
+- **Committing `.env`, `vault.yml`, live IPs, or SSH keys** — secrets are Ansible Vault only; `hosts.ini` is gitignored. `make secrets-check` scans **tracked** files (not gitignored ones).
+- **phpMyAdmin only on the Compose network** — unpublished PMA with no nginx location is unreachable by URL. Subject requires URL routing to the correct site. PMA is proxied at `/phpmyadmin/`; it is not published on 3306 or 8080.
+- **UFW 22/80/443 alone** — Docker published ports skip UFW. Never publish 3306/PMA; this playbook also filters `DOCKER-USER`.
+
+This repository does not include Terraform and does not provision cloud VMs.
+
 ## Prerequisites
 
 **Control node** (your laptop or workstation):
@@ -132,6 +167,7 @@ ss -tlnp
 # 3306 and phpMyAdmin must not appear
 
 docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
+ssh root@<IP> 'bash -s' < scripts/eval-check.sh
 ```
 
 1. Create a WordPress post (and optionally upload an image).
@@ -149,7 +185,8 @@ docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
 - [ ] Reboot keeps the site and its data
 - [ ] A second host in `[cloud1]` can be deployed with the same playbook
 - [ ] TLS is enabled (self-signed or Let's Encrypt)
-- [ ] No secrets, vault files, or real IPs are committed
+- [ ] `scripts/eval-check.sh` passes on the target
+- [ ] No secrets, vault files, or real IPs are committed (`make secrets-check`)
 
 ## Project layout
 
@@ -165,6 +202,8 @@ roles/docker/                    # Docker Engine + Compose plugin, enabled at bo
 roles/firewall/                  # UFW 22/80/443 + DOCKER-USER filter
 roles/app/                       # compose, nginx, TLS, WP install, verify
 app/docker-compose.yml           # required compose file (symlinked at repo root)
+scripts/eval-check.sh            # run on the target after deploy
+scripts/secrets-check.sh         # make secrets-check (tracked files only)
 ```
 
 ## Makefile
@@ -178,6 +217,7 @@ app/docker-compose.yml           # required compose file (symlinked at repo root
 | `make ping` | Connectivity check |
 | `make deploy` | Playbook with `--ask-vault-pass` |
 | `make syntax` | `--syntax-check` |
+| `make secrets-check` | Fail if tracked files look like secrets |
 
 ## Notes
 
