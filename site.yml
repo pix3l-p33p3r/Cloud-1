@@ -1,3 +1,0 @@
----
-- name: Deploy Cloud-1 WordPress stack
-  import_playbook: playbook.yml

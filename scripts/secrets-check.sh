@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fail if git-tracked files look like they contain secrets.
-# Gitignored files (vault.yml, hosts.ini, .env) are not scanned.
+# Gitignored files (hosts.ini, .env) are not scanned.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

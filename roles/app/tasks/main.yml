@@ -55,6 +55,7 @@
     src: nginx.conf.j2
     dest: "{{ cloud1_app_dir }}/nginx/default.conf"
     mode: "0644"
+  register: nginx_conf
 
 - name: Install compose environment file
   ansible.builtin.template:
@@ -73,7 +74,8 @@
     wait_timeout: 180
   register: compose_up
 
-- name: Reload nginx so bind-mounted routing config is applied
+# Also reload after Compose changes: recreated upstream containers can get a new IP.
+- name: Reload nginx
   community.docker.docker_compose_v2_exec:
     project_src: "{{ cloud1_app_dir }}"
     project_name: cloud1
@@ -87,7 +89,7 @@
   retries: 12
   delay: 2
   until: nginx_reload.rc == 0
-  changed_when: nginx_reload.rc == 0
+  when: nginx_conf is changed or compose_up is changed
 
 - name: Install WordPress
   ansible.builtin.include_tasks: wordpress.yml

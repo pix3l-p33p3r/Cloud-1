@@ -3,45 +3,11 @@
   hosts: cloud1
   become: true
   gather_facts: true
+  # Skip hardware and virtualization facts: faster fact gathering.
+  gather_subset:
+    - "!all"
+    - network
   pre_tasks:
-    - name: Require community.docker.docker_compose_v2
-      ansible.builtin.command:
-        argv:
-          - ansible-doc
-          - -t
-          - module
-          - community.docker.docker_compose_v2
-      delegate_to: localhost
-      become: false
-      run_once: true
-      changed_when: false
-      failed_when: false
-      register: cloud1_doc_compose
-
-    - name: Require community.general.ufw
-      ansible.builtin.command:
-        argv:
-          - ansible-doc
-          - -t
-          - module
-          - community.general.ufw
-      delegate_to: localhost
-      become: false
-      run_once: true
-      changed_when: false
-      failed_when: false
-      register: cloud1_doc_ufw
-
-    - name: Fail fast if Ansible collections are missing
-      ansible.builtin.assert:
-        that:
-          - cloud1_doc_compose.rc | default(1) == 0
-          - cloud1_doc_ufw.rc | default(1) == 0
-        fail_msg: >-
-          community.docker.docker_compose_v2 and/or community.general.ufw are not
-          available. From the repo root run: make galaxy
-          (ansible-galaxy collection install -r requirements.yml -p ./collections)
-
     - name: Require a Debian-family target (Ubuntu 20.04 subject, 22.04-like also works)
       ansible.builtin.assert:
         that:
@@ -50,42 +16,61 @@
           Subject v7.1 targets Ubuntu 20.04 LTS-like (SSH + Python). Ubuntu 22.04-like
           is also supported. Other Debian-family releases may work via the same Docker repo.
 
-    - name: Require secrets from an Ansible Vault file
+    - name: Require the .env file
       ansible.builtin.assert:
         that:
-          - vault_mysql_root_password is defined
-          - vault_mysql_database is defined
-          - vault_mysql_user is defined
-          - vault_mysql_password is defined
-          - vault_wp_admin_user is defined
-          - vault_wp_admin_password is defined
-          - vault_wp_admin_email is defined
-          - vault_wp_user is defined
-          - vault_wp_user_password is defined
-          - vault_wp_user_email is defined
-          - vault_mysql_root_password | length >= 8
-          - vault_mysql_password | length >= 8
-          - vault_wp_admin_password | length >= 8
-          - vault_wp_user_password | length >= 8
-          - "'CHANGE_ME' not in vault_mysql_root_password"
-          - "'CHANGE_ME' not in vault_mysql_password"
-          - "'CHANGE_ME' not in vault_wp_admin_password"
-          - "'CHANGE_ME' not in vault_wp_user_password"
-          - vault_wp_admin_user | lower != "admin"
-          - vault_wp_user | lower != "admin"
-        fail_msg: >-
-          Missing or placeholder secrets, or WordPress admin/author username is
-          'admin'. Copy group_vars/all/vault.yml.example to
-          group_vars/all/vault.yml, run ./scripts/init-secrets.sh, then
-          ansible-vault encrypt group_vars/all/vault.yml. Never commit vault.yml.
+          - (playbook_dir ~ '/.env') is file
+        fail_msg: No .env file. Run make setup, then check the values in .env.
         quiet: true
+
+    - name: Require valid credentials in .env
+      ansible.builtin.assert:
+        that:
+          - cloud1_mysql_root_password is defined
+          - cloud1_mysql_database is defined
+          - cloud1_mysql_user is defined
+          - cloud1_mysql_password is defined
+          - cloud1_wp_admin_user is defined
+          - cloud1_wp_admin_password is defined
+          - cloud1_wp_admin_email is defined
+          - cloud1_wp_user is defined
+          - cloud1_wp_user_password is defined
+          - cloud1_wp_user_email is defined
+          - cloud1_mysql_root_password | length > 0
+          - cloud1_mysql_password | length > 0
+          - cloud1_wp_admin_password | length > 0
+          - cloud1_wp_user_password | length > 0
+          - "'admin' not in cloud1_wp_admin_user | lower"
+          - "'admin' not in cloud1_wp_user | lower"
+        fail_msg: >-
+          Check .env (see .env.example): every key set, no empty password, and
+          no 'admin' inside a WordPress username.
+        quiet: true
+
+    # Login-name passwords are for the local test VM only.
+    - name: Require strong passwords on a public server
+      ansible.builtin.assert:
+        that:
+          - cloud1_mysql_root_password | length >= 8
+          - cloud1_mysql_password | length >= 8
+          - cloud1_wp_admin_password | length >= 8
+          - cloud1_wp_user_password | length >= 8
+          - cloud1_mysql_root_password != 'root'
+          - cloud1_mysql_password != cloud1_mysql_user
+          - cloud1_wp_admin_password != cloud1_wp_admin_user
+          - cloud1_wp_user_password != cloud1_wp_user
+        fail_msg: >-
+          This server is not on a private address. Put strong passwords in .env:
+          8 characters or more, different from the login name.
+        quiet: true
+      when: (ansible_host | default(inventory_hostname)) is not match('(10|127|192[.]168|172[.](1[6-9]|2[0-9]|3[01]))[.]')
 
     - name: Reject documentation TEST-NET inventory placeholders
       ansible.builtin.assert:
         that:
-          - ansible_host is not match('^192\\.0\\.2\\.')
-          - ansible_host is not match('^198\\.51\\.100\\.')
-          - ansible_host is not match('^203\\.0\\.113\\.')
+          - ansible_host | default(inventory_hostname) is not match('^192\\.0\\.2\\.')
+          - ansible_host | default(inventory_hostname) is not match('^198\\.51\\.100\\.')
+          - ansible_host | default(inventory_hostname) is not match('^203\\.0\\.113\\.')
         fail_msg: >-
           Replace the RFC 5737 documentation addresses in inventory/hosts.ini
           with the IPv4 of a VM you already have. Do not commit real IPs.

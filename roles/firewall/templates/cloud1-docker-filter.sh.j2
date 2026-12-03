@@ -16,12 +16,10 @@ while ! iptables -L "${CHAIN}" >/dev/null 2>&1; do
   sleep 1
 done
 
-insert_if_missing() {
-  iptables -C "${CHAIN}" "$@" 2>/dev/null || iptables -I "${CHAIN}" "$@"
-}
-
-# Insert DROP first, then ACCEPT rules above it (-I prepends).
-insert_if_missing -i "${IFACE}" -j DROP
-insert_if_missing -i "${IFACE}" -p tcp --dport 443 -j ACCEPT
-insert_if_missing -i "${IFACE}" -p tcp --dport 80 -j ACCEPT
-insert_if_missing -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+# Rebuild the chain so the order is always the same. RETURN hands the packet
+# back to Docker's own rules.
+iptables -F "${CHAIN}"
+iptables -A "${CHAIN}" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+iptables -A "${CHAIN}" -i "${IFACE}" -p tcp --dport 80 -j RETURN
+iptables -A "${CHAIN}" -i "${IFACE}" -p tcp --dport 443 -j RETURN
+iptables -A "${CHAIN}" -i "${IFACE}" -j DROP

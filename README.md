@@ -1,132 +1,324 @@
 # Cloud-1
 
-Ansible deploy of an Inception-equivalent WordPress stack on Ubuntu. Subject v7.1. Official images, original Compose. Does not provision cloud VMs.
+Automated deployment of an Inception-like WordPress stack (nginx, WordPress, phpMyAdmin, MariaDB) with Ansible and Docker Compose. Subject v7.1.
 
-## Build
+## Quick start
 
-Control node:
+**Cloud server (used for the defense).** The control machine needs Python 3.10+.
 
 ```sh
-make galaxy
-cp inventory/hosts.example.ini inventory/hosts.ini
-# set both ansible_host values to real VMs
-make secrets
-make encrypt
-make ping
+make setup
+```
+
+This installs Ansible and creates `.env` and `inventory/hosts.ini`. Put your server IP and SSH user in `inventory/hosts.ini`, and strong passwords in `.env` (see below). Then deploy:
+
+```sh
 make deploy
 ```
 
-Same thing without Make: `ansible-galaxy collection install -r requirements.yml -p ./collections`, then `ansible-playbook -i inventory/hosts.ini playbook.yml --ask-vault-pass`.
+Keep one line per server under `[cloud1]` in the inventory. `make setup` never overwrites your files.
 
-Target: Ubuntu 20.04-like (22.04-like works), SSH + Python only. Evaluators usually SSH as root.
-
-## Subject example
-
-After deploy:
-
-```
-https://<IP>/              WordPress
-https://<IP>/phpmyadmin/   phpMyAdmin
-https://<IP>/wp-admin/     WP admin (not the user "admin")
-http://<IP>/               301 to HTTPS
-```
+**Local rehearsal** (VirtualBox, `xorriso`, `curl`, `ssh`, about 6 GB free):
 
 ```sh
-ssh root@<IP> 'bash -s' < scripts/eval-check.sh
+make
 ```
 
-That check: no `:3306`, four containers, WordPress is not `install.php`, `/phpmyadmin/` and `/phpmyadmin/index.php` return 200.
+`make` creates an Ubuntu 20.04 VM at `192.168.56.10`, deploys to it and checks it. `make down` deletes the VM. `make deploy` is only for cloud servers.
 
-## Options
+`make VMS=2` creates two VMs. Disks go to `/goinfre/<user>/cloud-1-vm`, else `/var/tmp`; set `CLOUD1_CACHE` to change this.
 
-| Make target | Action |
-| --- | --- |
-| `make galaxy` | install collections |
-| `make inventory` | copy example inventory |
-| `make secrets` | generate `vault.yml` |
-| `make encrypt` | ansible-vault encrypt |
-| `make ping` | connectivity |
-| `make deploy` | playbook `--ask-vault-pass` |
-| `make syntax` | `--syntax-check` |
-| `make secrets-check` | fail if tracked files look like secrets |
+## Credentials and what to fill in
 
-TLS: self-signed by default. Domain + `cloud1_tls_mode: letsencrypt` for Let's Encrypt. Two hosts in the example inventory; `forks = 10`.
+This is a learning project, so the example credentials are written here.
 
-## Tests
+### Local VM: nothing to fill in
+
+`make` creates `.env` with these values.
+
+| Where | Address | User | Password |
+| --- | --- | --- | --- |
+| WordPress admin | `https://192.168.56.10/wp-admin/` | `boss` | `boss` |
+| WordPress author | `https://192.168.56.10/wp-admin/` | `wpauthor` | `wpauthor` |
+| phpMyAdmin | `https://192.168.56.10/phpmyadmin/` | `wpuser` | `wpuser` |
+| phpMyAdmin (database root) | `https://192.168.56.10/phpmyadmin/` | `root` | `root` |
+
+### Cloud server: two files to fill in
+
+Run `make setup` first. It creates both files.
+
+**1. `inventory/hosts.ini`**: put your server IP and SSH user.
+
+```ini
+[cloud1]
+cloud1-1 ansible_host=<server IP> ansible_user=root
+
+[cloud1:vars]
+ansible_python_interpreter=/usr/bin/python3
+```
+
+**2. `.env`**: the short passwords above are refused on a public address. Put these, with a few characters of your own changed, because this page is public.
 
 ```sh
-make syntax
-make secrets-check
-ssh root@<IP> 'bash -s' < scripts/eval-check.sh
+MYSQL_ROOT_PASSWORD=Cloud1-root-2026
+MYSQL_DATABASE=wordpress
+MYSQL_USER=wpuser
+MYSQL_PASSWORD=Cloud1-db-2026
+WP_ADMIN_USER=boss
+WP_ADMIN_PASSWORD=Cloud1-boss-2026
+WP_ADMIN_EMAIL=boss@example.com
+WP_USER=wpauthor
+WP_USER_PASSWORD=Cloud1-author-2026
+WP_USER_EMAIL=author@example.com
+LETSENCRYPT_EMAIL=
 ```
 
-There is no unit-test suite. The proof is a fresh VM, a second playbook run, and a reboot.
+Rules the playbook checks:
 
-## What this is
+- No password is empty, and no WordPress username contains `admin`.
+- On a public address, each password has 8 characters or more and differs from the login name.
 
-Subject v7.1: automate Inception-equivalent WordPress with Ansible. One process per container, Compose required, persist across reboot, only 22/80/443 from the internet, URL routing, no hardcoded secrets, no Inception image dump.
+Set the passwords **before the first deploy**. Changing them later does not update the database. On the local VM, apply new values with `make down && make`.
 
-This repo does **not** run Terraform and does **not** create Scaleway/AWS/GCP boxes. You already have `ssh root@X.X.X.X`.
-
-## Pipeline
-
-playbook → common / docker / firewall / app → Compose up → wp-cli → verify
+## Architecture
 
 ```mermaid
 flowchart LR
-  Internet -->|"22 / 80 / 443"| UFW
-  UFW --> nginx
-  nginx -->|"/"| wordpress
-  nginx -->|"/phpmyadmin/"| phpmyadmin
-  wordpress --> mariadb
-  phpmyadmin --> mariadb
+  PC["Your PC: Ansible"] -- SSH --> Server
+  Internet -- "22, 80, 443 only" --> FW["UFW + DOCKER-USER"]
+  subgraph Server
+    FW --> nginx
+    nginx -- "/ (FastCGI :9000)" --> wordpress
+    nginx -- "/phpmyadmin/ (HTTP :80)" --> phpmyadmin
+    wordpress -- ":3306" --> mariadb
+    phpmyadmin -- ":3306" --> mariadb
+  end
 ```
 
-| Container | Image | Host ports |
-| --- | --- | --- |
-| cloud1-nginx | nginx:1.27-alpine | 80, 443 |
-| cloud1-wordpress | wordpress:6.6-php8.2-fpm | none |
-| cloud1-phpmyadmin | phpmyadmin:5.2-apache | none |
-| cloud1-mariadb | mariadb:10.11 | none |
+| Container | Image | Published ports | Data on the server |
+| --- | --- | --- | --- |
+| `cloud1-nginx` | `nginx:1.27-alpine` | 80, 443 | `/srv/cloud-1/data/certs` (read only) |
+| `cloud1-wordpress` | `wordpress:6.6-php8.2-fpm` | none | `/srv/cloud-1/data/wordpress` |
+| `cloud1-phpmyadmin` | `phpmyadmin:5.2-apache` | none | none |
+| `cloud1-mariadb` | `mariadb:10.11` | none | `/srv/cloud-1/data/mariadb` |
 
-| Role | Job |
+| File | Job |
 | --- | --- |
-| `roles/common` | apt |
-| `roles/docker` | Engine + Compose plugin, enabled at boot |
-| `roles/firewall` | UFW 22/80/443 + DOCKER-USER |
-| `roles/app` | compose, nginx `^~ /phpmyadmin/`, TLS, wp-cli, verify |
+| `playbook.yml` | checks the inputs, then runs the four roles |
+| `roles/common` | base packages |
+| `roles/docker` | Docker Engine and Compose, started at boot |
+| `roles/firewall` | UFW and the `DOCKER-USER` rules |
+| `roles/app` | TLS, nginx config, Compose stack, WordPress setup, final checks |
+| `app/docker-compose.yml` | the services, networks and volumes |
+| `group_vars/all/vars.yml` | settings; reads credentials from `.env` |
 
-MariaDB/PMA are on the Compose `private` network only. Docker's `DOCKER` chain bypasses UFW, so 3306 is never published and `DOCKER-USER` is re-armed after Docker restarts.
+## About `correction.pdf`
 
-## Layout
+That scale is for an **older version** of Cloud-1. It grades a load-balanced, autoscaled site with a CDN. Subject v7.1 asks for none of this: it asks for an automated, Compose-based deployment that can target several servers. Ask your evaluator to use the current scale. If a question from the old one comes up:
 
+| Old scale item | In v7.1? | Honest answer here |
+| --- | --- | --- |
+| Log in as root, named after your login or email | Not stated | Use the account your provider or 42 gives you; ask staff if a name is required |
+| Site is a working WordPress | Yes | Step 3 |
+| Two servers, visitors sent randomly to one | No | Several servers can be deployed in parallel, each an independent site |
+| Database separate from web servers | No | Separate container, same server |
+| CSS served from a CDN | No | Not done. A CDN serves static files from places near the visitor and unloads the server |
+| Session kept across instances | No | One instance per site |
+| Post and image visible on all instances | Partly | Post and image work and persist; servers do not share them |
+| Architecture diagram in the repository | Good practice | Diagram above |
+| Autoscaling | No | Not done. It adds or removes servers behind a load balancer according to load |
+| Replacement of a failed server, alerts | No | Not done. Containers restart automatically; a lost server is redeployed with `make deploy` |
+| Database failure | Partly | Step 9 |
+| Only 80/443 public, SSH restricted to known IPs | Partly | Database is closed. SSH (22) is open to all addresses |
+| Cost control | Yes | Step 11 |
+
+## Before the defense
+
+- [ ] Server(s) running, and `ssh root@<IP>` works with your key. Two servers let you show parallel deployment.
+- [ ] `inventory/hosts.ini` and `.env` filled. On a public address the playbook refuses short passwords and passwords equal to the login name.
+- [ ] Rehearse every step below on the real server.
+- [ ] Rehearse these in particular, they have not been tested yet: a photo surviving a reboot, two servers at once, Let's Encrypt.
+- [ ] `git status` is clean and everything is pushed.
+
+Optional domain and trusted certificate: point a name (for example from DuckDNS) at the server, then set `cloud1_domain` and `cloud1_tls_mode: letsencrypt` in `group_vars/all/vars.yml`. One domain means one server.
+
+## Defense, step by step
+
+Set the server address once in your terminal. The commands below use `$IP`. For a cloud server, put its IP instead.
+
+```sh
+export IP=192.168.56.10
 ```
-ansible.cfg playbook.yml requirements.yml Makefile
-inventory/hosts.example.ini
-group_vars/all/vars.yml
-group_vars/all/vault.yml.example
-roles/{common,docker,firewall,app}/
-app/docker-compose.yml
-scripts/eval-check.sh
-scripts/secrets-check.sh
-Cloud-1.subject.pdf
+
+On the local VM, `ssh` also needs the VM key. Run these two lines too, so that the `ssh` commands below work as written. If you rebuilt the VM, the second line removes the old host key.
+
+```sh
+alias ssh='ssh -i /goinfre/$USER/cloud-1-vm/id_ed25519'
+ssh-keygen -R $IP
 ```
 
-`inventory/hosts.ini` and `vault.yml` are gitignored.
+### 1. Repository and secrets
 
-## What works / what does not
+**Asked:** "Is this your repository? Are there passwords or keys in it?"
 
-Works: official images, vault, two-host inventory, unpublished DB, UFW + DOCKER-USER, self-signed TLS, optional LE, wp-cli admin + author, `home`/`siteurl` refresh, `/phpmyadmin/index.php` via `^~`.
+**Do:**
+```sh
+git clone -b "$(git branch --show-current)" "$(git remote get-url origin)" /tmp/cloud-1-check
+cd /tmp/cloud-1-check
+./scripts/secrets-check.sh
+git ls-files
+cd -
+```
 
-Does not: provision VMs, reuse Inception Dockerfiles, commit live IPs or `.env`.
+**Know:** `.env` and `inventory/hosts.ini` are in `.gitignore`. Only `.env.example` and `hosts.example.ini` are committed. The example passwords are public, so a public server must use others.
 
-Public-repo traps that fail a defense: Inception `nginx:42` tags, PMA on 8080, published 3306, `location /phpmyadmin/` without `^~` (WP regex steals `index.php`).
+### 2. Automated deployment
 
-## Defense notes
+**Asked:** "Deploy the site with your script only."
 
-- SSH as root with login/email as the root name if that is the campus rule.
-- `ss -tlnp`: sshd + nginx 80/443, no 3306.
-- Create a post, reboot, post still there.
-- Second playbook run must not break the stack.
-- `make secrets-check` on tracked files.
-- You pay for leftover VMs.
+**Do:** `make deploy`, then run it a second time.
+
+**Know:**
+- Ansible connects over SSH. The server needs only SSH and Python.
+- *Inventory* lists the servers, *playbook* lists what to do, *roles* group the tasks.
+- *Idempotent*: a task changes something only if needed, so the second run reports `changed=0`.
+- Order: checks, packages, Docker, firewall, certificate, Compose, WordPress setup (wp-cli), verification.
+
+### 3. The site works
+
+**Asked:** "Show the WordPress site and the database."
+
+**Do:** open `https://$IP/`, log in at `https://$IP/wp-admin/`, publish a post with a photo. Open `https://$IP/phpmyadmin/`, log in with the database user, and show the post in the `wp_posts` table.
+
+**Know:** the browser warns because the certificate is self-signed. Logins are in `.env`.
+
+### 4. URL routing
+
+**Asked:** "Does each URL reach the correct service?"
+
+**Do:**
+```sh
+curl -sI http://$IP/ | head -3
+curl -sk -o /dev/null -w '%{http_code}\n' https://$IP/
+curl -skI https://$IP/phpmyadmin
+```
+
+Expected: a 301 redirect to HTTPS, then `200`, then a 301 redirect to `/phpmyadmin/`.
+
+**Know:** nginx is a *reverse proxy*. It sends PHP to WordPress with FastCGI and `/phpmyadmin/` to phpMyAdmin with HTTP. `location ^~` stops the PHP rule from capturing phpMyAdmin pages.
+
+### 5. TLS
+
+**Asked:** "Do you use TLS?"
+
+**Do:**
+```sh
+echo | openssl s_client -connect $IP:443 2>/dev/null | openssl x509 -noout -subject -dates
+```
+
+**Know:** TLS encrypts the traffic. A self-signed certificate encrypts but does not prove identity. Let's Encrypt proves control of a domain name and needs one. Only TLS 1.2 and 1.3 are accepted.
+
+### 6. Containers and Compose
+
+**Asked:** "Show your containers and your `docker-compose.yml`. Why separate containers?"
+
+**Do:** `ssh root@$IP docker ps`, then open `app/docker-compose.yml`.
+
+**Know:**
+- One service per container: each can be restarted, updated and inspected alone.
+- Containers find each other by service name on a Docker network.
+- `public` and `private` networks: only nginx is on `public`.
+- *Volumes* keep data outside the containers.
+- `restart: always`, `healthcheck`, and `depends_on` (WordPress waits for a healthy database).
+- Official images with our own Compose file and nginx config. No Inception images are reused.
+
+### 7. Reboot and persistence
+
+**Asked:** "Reboot the server. Is the site back, with its content?"
+
+**Do:**
+```sh
+ssh root@$IP reboot
+```
+
+Wait about a minute, then reload the site and the post from step 3.
+
+**Know:** Docker starts at boot, `restart: always` brings the containers back, and the data is in `/srv/cloud-1/data` on the server disk.
+
+**Show a crash as well:**
+```sh
+ssh root@$IP "docker exec cloud1-wordpress sh -c 'kill 1'"
+ssh root@$IP docker ps
+```
+
+The container is running again.
+Use this, not `docker kill`: Docker does not restart a container you stop by hand.
+
+### 8. Security
+
+**Asked:** "Can I reach the database from the internet?"
+
+**Do:**
+```sh
+for p in 22 80 443 3306 9000; do nc -z -w 3 $IP $p && echo "$p open" || echo "$p closed"; done
+ssh root@$IP 'ufw status; iptables -S DOCKER-USER; ss -tln'
+```
+
+Expected: 22, 80 and 443 open; 3306 and 9000 closed.
+
+**Know:** the database publishes no port and is only on the private network. Docker writes its own firewall rules that bypass UFW, so `DOCKER-USER` filters that traffic too. Passwords are hidden from Ansible output (`no_log`).
+
+### 9. Database failure
+
+**Asked:** "What happens if the database goes down?"
+
+**Answer:**
+- Container crash: it restarts automatically with the same data.
+- Server reboot: same.
+- Server or disk lost: the data is lost unless you have a backup. There is no automatic backup.
+
+**Manual backup:**
+```sh
+ssh root@$IP 'docker exec cloud1-mariadb sh -c "mariadb-dump -uroot -p\"\$MYSQL_ROOT_PASSWORD\" wordpress"' > ~/wordpress-backup.sql
+```
+
+### 10. Several servers in parallel
+
+**Asked:** "Deploy on more than one server."
+
+**Do:** add a second line under `[cloud1]` in `inventory/hosts.ini`, run `make deploy`.
+
+**Know:** Ansible runs each task on all servers at the same time (`forks = 10` in `ansible.cfg`). Each server is an independent site with its own data.
+
+### 11. Cost
+
+**Asked:** "How did you size the server? What does it cost?"
+
+**Do:** show your provider console: server type, price, remaining credit.
+
+**Know:** a small instance (2 GB of memory) is enough for this stack. Stop or delete servers you do not use.
+
+## Questions to expect
+
+| Question | Short answer |
+| --- | --- |
+| Why Ansible and not a shell script? | No agent on the server, idempotent, many servers at once |
+| Container or virtual machine? | A container shares the host kernel and is lighter; a VM runs its own kernel |
+| Image or container? | The image is the read-only template; the container is a running instance |
+| Why is nginx not in the WordPress container? | One service per container; nginx serves files and passes PHP to PHP-FPM |
+| Why does `.env` stay out of git? | It holds the passwords |
+| You changed a password in `.env` and the site broke. Why? | The database keeps the password from its first start |
+| Why a `.venv` with an older Ansible? | Ansible 2.20 cannot manage Python 3.8, which Ubuntu 20.04 ships |
+
+## Checks
+
+The first command looks for secrets in tracked files. The second checks containers, routing and the closed database port.
+
+```sh
+./scripts/secrets-check.sh
+ssh root@$IP 'bash -s' < scripts/eval-check.sh
+```
+
+## After the defense
+
+Delete the servers in your provider console. A forgotten server keeps costing money.

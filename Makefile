@@ -1,43 +1,40 @@
-INVENTORY ?= inventory/hosts.ini
-PLAYBOOK ?= playbook.yml
+# make           local test: create an Ubuntu 20.04 VM, deploy, check (VMS=2 for two)
+# make down      delete the local test VM(s)
+# make setup     install Ansible, create .env and inventory/hosts.ini (existing files are kept)
+# make deploy    deploy to the servers in inventory/hosts.ini
+# "make" and "make deploy" run the setup themselves.
 
-.PHONY: help galaxy inventory secrets encrypt deploy ping syntax secrets-check
+VMS ?= 1
+BIN := .venv/bin/
 
-help:
-	@echo "Cloud-1 — automated WordPress deploy (Ansible + Compose)"
-	@echo
-	@echo "  make galaxy         ansible-galaxy collection install -r requirements.yml"
-	@echo "  make inventory      Copy inventory/hosts.example.ini -> inventory/hosts.ini"
-	@echo "  make secrets        Generate group_vars/all/vault.yml with random passwords"
-	@echo "  make encrypt        Encrypt vault.yml with ansible-vault"
-	@echo "  make ping           Ansible ping against [cloud1]"
-	@echo "  make deploy         ansible-playbook ... --ask-vault-pass"
-	@echo "  make syntax         ansible-playbook --syntax-check"
-	@echo "  make secrets-check  Fail if git-tracked files look like they contain secrets"
+.PHONY: local down setup deploy
 
-galaxy:
-	ansible-galaxy collection install -r requirements.yml -p ./collections
+local: setup
+	./scripts/local-vm.sh up $(VMS)
 
-inventory:
-	cp -n inventory/hosts.example.ini inventory/hosts.ini
-	@echo "Edit inventory/hosts.ini and replace both ansible_host values."
+down:
+	./scripts/local-vm.sh down
 
-secrets:
-	chmod +x scripts/init-secrets.sh
-	./scripts/init-secrets.sh
+setup: collections/.installed .env inventory/hosts.ini
 
-encrypt:
-	ansible-vault encrypt group_vars/all/vault.yml
+# No prerequisites on purpose: these are copied only when missing.
+.env:
+	cp .env.example .env
 
-deploy:
-	ansible-playbook -i $(INVENTORY) $(PLAYBOOK) --ask-vault-pass
+inventory/hosts.ini:
+	cp inventory/hosts.example.ini inventory/hosts.ini
 
-ping:
-	ansible -i $(INVENTORY) cloud1 -m ping
+deploy: setup
+	@! grep -qE '^[^#]*ansible_host=192\.0\.2\.' inventory/hosts.ini || \
+	  { echo 'make deploy is for a cloud server: put its IP in inventory/hosts.ini and strong passwords in .env.'; \
+	    echo 'For the local test VM, run: make'; exit 1; }
+	$(BIN)ansible-playbook -i inventory/hosts.ini playbook.yml
 
-syntax:
-	ansible-playbook -i inventory/hosts.example.ini $(PLAYBOOK) --syntax-check
+# ansible-core 2.20 rejects Python 3.8, which Ubuntu 20.04 ships.
+$(BIN)ansible:
+	python3 -m venv .venv
+	$(BIN)pip install 'ansible-core>=2.16,<2.19'
 
-secrets-check:
-	chmod +x scripts/secrets-check.sh scripts/eval-check.sh
-	./scripts/secrets-check.sh
+collections/.installed: requirements.yml | $(BIN)ansible
+	$(BIN)ansible-galaxy collection install -r requirements.yml -p ./collections
+	@touch $@

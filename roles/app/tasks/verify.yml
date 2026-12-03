@@ -25,6 +25,7 @@
 
 - name: Site containers must be running
   ansible.builtin.assert:
+    quiet: true
     that:
       - item.State == "running"
     fail_msg: "Container for service {{ item.Service }} is {{ item.State }}"
@@ -35,6 +36,7 @@
 
 - name: Only nginx may publish host ports
   ansible.builtin.assert:
+    quiet: true
     that:
       - item.Service == "nginx" or ('0.0.0.0:' not in (item.Ports | default('') | string))
     fail_msg: >-
