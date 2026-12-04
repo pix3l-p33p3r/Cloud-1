@@ -38,11 +38,14 @@ for path in "${TRACKED[@]}"; do
     fail "tracked ${path}: vault.yml must stay gitignored (encrypt locally, never commit)"
     continue
   fi
-  if [ "${base}" = "hosts.ini" ] || [ "${path}" = "inventory/hosts" ]; then
+  if [ "${base}" = "hosts.ini" ] || [ "${base}" = "local.ini" ] || [ "${path}" = "inventory/hosts" ]; then
     fail "tracked ${path}: live inventory must stay gitignored (commit hosts.example.ini only)"
   fi
-  if [ "${base}" = ".env" ]; then
-    fail "tracked ${path}: .env must stay gitignored (commit .env.example only)"
+  if [ "${base}" = ".env" ] || { [[ "${base}" == .env.* ]] && [ "${base}" != ".env.example" ]; }; then
+    fail "tracked ${path}: ${base} must stay gitignored (commit .env.example only)"
+  fi
+  if [[ "${base}" == *.pem ]] || [[ "${base}" == *.key ]]; then
+    fail "tracked ${path}: key/certificate material must not be committed"
   fi
 done
 

@@ -32,6 +32,10 @@ cloud1_tls_mode: selfsigned
 cloud1_wp_title: Cloud-1
 cloud1_pma_path: /phpmyadmin/
 
+# Optional list of IPv4/IPv6 CIDRs allowed to reach SSH (for example
+# ["203.0.113.10/32"]). Empty allows SSH from anywhere.
+cloud1_ssh_allowed_cidrs: []
+
 docker_arch_map:
   x86_64: amd64
   aarch64: arm64

@@ -62,6 +62,7 @@
     src: env.j2
     dest: "{{ cloud1_app_dir }}/.env"
     mode: "0600"
+  no_log: true
 
 - name: Pull images and start the stack
   community.docker.docker_compose_v2:

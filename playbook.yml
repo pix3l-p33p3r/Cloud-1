@@ -20,7 +20,9 @@
       ansible.builtin.assert:
         that:
           - (playbook_dir ~ '/.env') is file
-        fail_msg: No .env file. Run make setup, then check the values in .env.
+          - "('{' ~ '{') not in (lookup('ansible.builtin.file', playbook_dir ~ '/.env').splitlines() | reject('match', '^\\s*#') | join('\n'))"
+        fail_msg: >-
+          Missing or invalid .env file. Run make setup, check .env, and avoid Jinja braces in values.
         quiet: true
 
     - name: Require valid credentials in .env
@@ -59,9 +61,13 @@
           - cloud1_mysql_password != cloud1_mysql_user
           - cloud1_wp_admin_password != cloud1_wp_admin_user
           - cloud1_wp_user_password != cloud1_wp_user
+          - cloud1_mysql_root_password is not search('CHANGE_ME|<|>|^Cloud1-')
+          - cloud1_mysql_password is not search('CHANGE_ME|<|>|^Cloud1-')
+          - cloud1_wp_admin_password is not search('CHANGE_ME|<|>|^Cloud1-')
+          - cloud1_wp_user_password is not search('CHANGE_ME|<|>|^Cloud1-')
         fail_msg: >-
-          This server is not on a private address. Put strong passwords in .env:
-          8 characters or more, different from the login name.
+          This server is not on a private address. Put unique strong passwords in .env:
+          8 characters or more, different from the login name, and not example placeholders.
         quiet: true
       when: (ansible_host | default(inventory_hostname)) is not match('(10|127|192[.]168|172[.](1[6-9]|2[0-9]|3[01]))[.]')
 

@@ -38,7 +38,7 @@
   ansible.builtin.assert:
     quiet: true
     that:
-      - item.Service == "nginx" or ('0.0.0.0:' not in (item.Ports | default('') | string))
+      - item.Service == "nginx" or ('0.0.0.0:' not in (item.Ports | default('') | string) and ':::' not in (item.Ports | default('') | string))
     fail_msg: >-
       Service {{ item.Service }} published host ports {{ item.Ports | default(item.Publishers) }}.
       Only nginx may bind 80/443.

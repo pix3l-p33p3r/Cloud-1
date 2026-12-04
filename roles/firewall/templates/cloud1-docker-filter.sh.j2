@@ -3,7 +3,8 @@
 # Restrict forwarded traffic from the public NIC to HTTP/HTTPS only.
 set -eu
 
-IFACE="{{ ansible_default_ipv4.interface | default('eth0') }}"
+IFACE="$(ip -4 route show default 2>/dev/null | awk '{print $5; exit}')"
+IFACE="${IFACE:-{{ ansible_default_ipv4.interface | default('eth0') }}}"
 CHAIN="DOCKER-USER"
 
 i=0
@@ -23,3 +24,4 @@ iptables -A "${CHAIN}" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
 iptables -A "${CHAIN}" -i "${IFACE}" -p tcp --dport 80 -j RETURN
 iptables -A "${CHAIN}" -i "${IFACE}" -p tcp --dport 443 -j RETURN
 iptables -A "${CHAIN}" -i "${IFACE}" -j DROP
+iptables -A "${CHAIN}" -j RETURN

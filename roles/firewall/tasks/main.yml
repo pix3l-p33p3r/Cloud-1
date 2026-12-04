@@ -3,12 +3,40 @@
 # Only nginx publishes 80/443; this role also filters DOCKER-USER.
 # Allow SSH before default-deny: some images already have UFW enabled.
 
-- name: Allow SSH, HTTP and HTTPS
+- name: Allow HTTP and HTTPS
   community.general.ufw:
     rule: allow
     port: "{{ item }}"
     proto: tcp
-  loop: "{{ [22, ansible_port | default(22) | int, 80, 443] | unique }}"
+  loop:
+    - 80
+    - 443
+
+- name: Allow SSH from anywhere when no CIDR allowlist is set
+  community.general.ufw:
+    rule: allow
+    port: "{{ item }}"
+    proto: tcp
+  loop: "{{ [22, ansible_port | default(22) | int] | unique }}"
+  when: cloud1_ssh_allowed_cidrs | default([]) | length == 0
+
+- name: Allow SSH only from configured CIDRs
+  community.general.ufw:
+    rule: allow
+    from_ip: "{{ item.1 }}"
+    port: "{{ item.0 }}"
+    proto: tcp
+  loop: "{{ ([22, ansible_port | default(22) | int] | unique) | product(cloud1_ssh_allowed_cidrs) | list }}"
+  when: cloud1_ssh_allowed_cidrs | default([]) | length > 0
+
+- name: Remove broad SSH allow rules when CIDR allowlist is set
+  community.general.ufw:
+    rule: allow
+    port: "{{ item }}"
+    proto: tcp
+    delete: true
+  loop: "{{ [22, ansible_port | default(22) | int] | unique }}"
+  when: cloud1_ssh_allowed_cidrs | default([]) | length > 0
 
 - name: Enable UFW with default-deny incoming
   community.general.ufw:
