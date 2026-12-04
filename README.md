@@ -57,28 +57,30 @@ cloud1-1 ansible_host=<server IP> ansible_user=root
 ansible_python_interpreter=/usr/bin/python3
 ```
 
-**2. `.env`**: the short passwords above are refused on a public address. Put these, with a few characters of your own changed, because this page is public.
+**2. `.env`**: the short passwords above are refused on a public address. Replace each `<strong-password>` placeholder with a unique random value (for example from `openssl rand -base64 18`):
 
 ```sh
-MYSQL_ROOT_PASSWORD=Cloud1-root-2026
+MYSQL_ROOT_PASSWORD=<strong-password>
 MYSQL_DATABASE=wordpress
 MYSQL_USER=wpuser
-MYSQL_PASSWORD=Cloud1-db-2026
+MYSQL_PASSWORD=<strong-password>
 WP_ADMIN_USER=boss
-WP_ADMIN_PASSWORD=Cloud1-boss-2026
+WP_ADMIN_PASSWORD=<strong-password>
 WP_ADMIN_EMAIL=boss@example.com
 WP_USER=wpauthor
-WP_USER_PASSWORD=Cloud1-author-2026
+WP_USER_PASSWORD=<strong-password>
 WP_USER_EMAIL=author@example.com
 LETSENCRYPT_EMAIL=
 ```
 
 Rules the playbook checks:
 
-- No password is empty, and no WordPress username contains `admin`.
-- On a public address, each password has 8 characters or more and differs from the login name.
+- No password is empty, no value contains `{{`, and no WordPress username contains `admin`.
+- On a public address, each password has 8 characters or more, differs from the login name, and is not a placeholder.
 
 Set the passwords **before the first deploy**. Changing them later does not update the database. On the local VM, apply new values with `make down && make`.
+
+**Optional SSH IP restriction**: to allow SSH only from known IPs instead of anywhere, set `cloud1_ssh_allowed_cidrs` in `group_vars/all/vars.yml` (or pass `-e '{"cloud1_ssh_allowed_cidrs":["<your-ip>/32"]}'` to `ansible-playbook`).
 
 ## Architecture
 
@@ -112,9 +114,9 @@ flowchart LR
 | `app/docker-compose.yml` | the services, networks and volumes |
 | `group_vars/all/vars.yml` | settings; reads credentials from `.env` |
 
-## About `correction.pdf`
+## About older Cloud-1 evaluation scales
 
-That scale is for an **older version** of Cloud-1. It grades a load-balanced, autoscaled site with a CDN. Subject v7.1 asks for none of this: it asks for an automated, Compose-based deployment that can target several servers. Ask your evaluator to use the current scale. If a question from the old one comes up:
+Older evaluation scales for Cloud-1 graded a load-balanced, autoscaled site with a CDN and a separate database host. Subject v7.1 asks for none of this: it asks for an automated, Compose-based deployment that can target several servers in parallel. Ask your evaluator to use the v7.1 scale. If a question from an older scale comes up:
 
 | Old scale item | In v7.1? | Honest answer here |
 | --- | --- | --- |
@@ -129,15 +131,14 @@ That scale is for an **older version** of Cloud-1. It grades a load-balanced, au
 | Autoscaling | No | Not done. It adds or removes servers behind a load balancer according to load |
 | Replacement of a failed server, alerts | No | Not done. Containers restart automatically; a lost server is redeployed with `make deploy` |
 | Database failure | Partly | Step 9 |
-| Only 80/443 public, SSH restricted to known IPs | Partly | Database is closed. SSH (22) is open to all addresses |
+| Only 80/443 public, SSH restricted to known IPs | Partly | Database is closed. SSH (22) can be restricted via `cloud1_ssh_allowed_cidrs` |
 | Cost control | Yes | Step 11 |
 
 ## Before the defense
 
 - [ ] Server(s) running, and `ssh root@<IP>` works with your key. Two servers let you show parallel deployment.
-- [ ] `inventory/hosts.ini` and `.env` filled. On a public address the playbook refuses short passwords and passwords equal to the login name.
-- [ ] Rehearse every step below on the real server.
-- [ ] Rehearse these in particular, they have not been tested yet: a photo surviving a reboot, two servers at once, Let's Encrypt.
+- [ ] `inventory/hosts.ini` and `.env` filled. On a public address the playbook refuses short passwords, placeholders, and passwords equal to the login name.
+- [ ] Rehearse every step below on the real server, including Let's Encrypt if you use a domain.
 - [ ] `git status` is clean and everything is pushed.
 
 Optional domain and trusted certificate: point a name (for example from DuckDNS) at the server, then set `cloud1_domain` and `cloud1_tls_mode: letsencrypt` in `group_vars/all/vars.yml`. One domain means one server.
