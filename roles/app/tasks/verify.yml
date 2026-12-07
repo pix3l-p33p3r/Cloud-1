@@ -35,12 +35,20 @@
   when: item.Service | default('') != "wpcli"
 
 - name: Only nginx may publish host ports
+  vars:
+    published_ports: "{{ (item.Publishers | default([])) | selectattr('PublishedPort', 'gt', 0) | list }}"
+    ports_text: "{{ item.Ports | default('') | string }}"
   ansible.builtin.assert:
     quiet: true
     that:
-      - item.Service == "nginx" or ('0.0.0.0:' not in (item.Ports | default('') | string) and ':::' not in (item.Ports | default('') | string))
+      - item.Service == "nginx" or (
+          published_ports | length == 0
+          and '0.0.0.0:' not in ports_text
+          and ':::' not in ports_text
+          and '[::]:' not in ports_text
+        )
     fail_msg: >-
-      Service {{ item.Service }} published host ports {{ item.Ports | default(item.Publishers) }}.
+      Service {{ item.Service }} published host ports {{ item.Publishers | default(item.Ports) }}.
       Only nginx may bind 80/443.
   loop: "{{ compose_up.containers }}"
   loop_control:

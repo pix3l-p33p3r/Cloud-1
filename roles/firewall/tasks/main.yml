@@ -29,14 +29,33 @@
   loop: "{{ ([22, ansible_port | default(22) | int] | unique) | product(cloud1_ssh_allowed_cidrs) | list }}"
   when: cloud1_ssh_allowed_cidrs | default([]) | length > 0
 
-- name: Remove broad SSH allow rules when CIDR allowlist is set
-  community.general.ufw:
-    rule: allow
-    port: "{{ item }}"
-    proto: tcp
-    delete: true
-  loop: "{{ [22, ansible_port | default(22) | int] | unique }}"
+- name: Drop SSH allows whose source is no longer in the CIDR allowlist
   when: cloud1_ssh_allowed_cidrs | default([]) | length > 0
+  ansible.builtin.shell: |
+    set -euo pipefail
+    python3 - <<'PY'
+    import re, subprocess
+    allowed = set({{ cloud1_ssh_allowed_cidrs | to_json }})
+    ports = set({{ [22, ansible_port | default(22) | int] | unique | to_json }})
+    status = subprocess.check_output(["ufw", "status", "numbered"], text=True)
+    stale = []
+    for line in status.splitlines():
+        match = re.match(r"\[\s*(\d+)\]\s+(\d+)/tcp\s+ALLOW IN\s+(.+)$", line.strip())
+        if not match:
+            continue
+        number, port, source = int(match.group(1)), int(match.group(2)), match.group(3).strip()
+        if port not in ports:
+            continue
+        if source.removesuffix(" (v6)") not in allowed:
+            stale.append(number)
+    for number in sorted(stale, reverse=True):
+        subprocess.check_call(["ufw", "--force", "delete", str(number)])
+    print(len(stale))
+    PY
+  args:
+    executable: /bin/bash
+  register: cloud1_ssh_stale
+  changed_when: cloud1_ssh_stale.stdout | trim != "0"
 
 - name: Enable UFW with default-deny incoming
   community.general.ufw:
