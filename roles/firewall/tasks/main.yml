@@ -39,14 +39,20 @@
     ports = set({{ [22, ansible_port | default(22) | int] | unique | to_json }})
     status = subprocess.check_output(["ufw", "status", "numbered"], text=True)
     stale = []
+    # UFW prints IPv6 rules as "22/tcp (v6)" before ALLOW IN, and "Anywhere (v6)"
+    # as the source. Python 3.8 (Ubuntu 20.04) has no str.removesuffix.
+    rule = re.compile(r"\[\s*(\d+)\]\s+(\d+)/tcp(?:\s+\(v6\))?\s+ALLOW IN\s+(.+)$")
+    v6_suffix = " (v6)"
     for line in status.splitlines():
-        match = re.match(r"\[\s*(\d+)\]\s+(\d+)/tcp\s+ALLOW IN\s+(.+)$", line.strip())
+        match = rule.match(line.strip())
         if not match:
             continue
         number, port, source = int(match.group(1)), int(match.group(2)), match.group(3).strip()
         if port not in ports:
             continue
-        if source.removesuffix(" (v6)") not in allowed:
+        if source.endswith(v6_suffix):
+            source = source[: -len(v6_suffix)]
+        if source not in allowed:
             stale.append(number)
     for number in sorted(stale, reverse=True):
         subprocess.check_call(["ufw", "--force", "delete", str(number)])
