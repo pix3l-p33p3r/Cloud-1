@@ -1,0 +1,56 @@
+# Web node {{ item }}: static files and PHP for WordPress. Only the load balancer reaches it.
+# TLS ends at the load balancer, which sends X-Forwarded-Proto; PHP is told the request is HTTPS.
+
+server {
+    listen 80 default_server;
+    server_name _;
+
+    server_tokens off;
+    client_max_body_size 64M;
+
+    root /var/www/html;
+    index index.php index.html;
+
+    gzip on;
+    gzip_vary on;
+    gzip_types text/plain text/css application/javascript application/json image/svg+xml;
+
+    # Which node answered: shown by the page footer and by this header.
+    add_header X-Served-By web-{{ item }} always;
+    add_header X-Content-Type-Options nosniff always;
+
+    location = /_health {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location / {
+        try_files $uri $uri/ /index.php?$args;
+    }
+
+    # Must stay above the PHP location: the first matching regex wins.
+    location ~ /\. {
+        deny all;
+    }
+
+    location ~ \.php$ {
+        try_files $uri =404;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_param HTTPS on;
+        fastcgi_param CLOUD1_NODE web-{{ item }};
+        fastcgi_param CLOUD1_SERVER_IP {{ cloud1_server_ip }};
+        fastcgi_pass web-{{ item }}-wp:9000;
+        fastcgi_index index.php;
+        fastcgi_buffers 16 16k;
+        fastcgi_buffer_size 32k;
+        fastcgi_hide_header X-Powered-By;
+    }
+
+    location ~* \.(?:js|css|png|jpe?g|gif|ico|svg|webp|woff2?)$ {
+        expires 7d;
+        access_log off;
+        try_files $uri =404;
+    }
+}
