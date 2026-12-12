@@ -1,0 +1,18 @@
+---
+# A must-use plugin: WordPress loads it from wp-content/mu-plugins on every node, and it
+# cannot be deactivated in the admin. The folder is shared, so one copy serves all nodes.
+- name: Create the mu-plugins folder
+  ansible.builtin.file:
+    path: "{{ cloud1_data_dir }}/wordpress/wp-content/mu-plugins"
+    state: directory
+    owner: "33"
+    group: "33"
+    mode: "0755"
+
+- name: Install the Cloud-1 node plugin
+  ansible.builtin.copy:
+    src: cloud1-node.php
+    dest: "{{ cloud1_data_dir }}/wordpress/wp-content/mu-plugins/cloud1-node.php"
+    owner: "33"
+    group: "33"
+    mode: "0644"
