@@ -1,0 +1,96 @@
+---
+# What keeps the site up and recoverable: a health check every minute, a nightly database
+# dump, and a restore command.
+- name: Create the health check configuration folder
+  ansible.builtin.file:
+    path: /etc/cloud1
+    state: directory
+    mode: "0700"
+
+- name: Write the alert settings (e-mail is optional)
+  ansible.builtin.copy:
+    dest: /etc/cloud1/health.env
+    mode: "0600"
+    content: |
+      ALERT_EMAIL={{ cloud1_alert_email }}
+      SMTP_HOST={{ cloud1_smtp_host }}
+      SMTP_PORT={{ cloud1_smtp_port }}
+      SMTP_USER={{ cloud1_smtp_user }}
+      SMTP_PASSWORD={{ cloud1_smtp_password }}
+  no_log: true
+
+- name: Install the health check, backup and restore commands
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "/usr/local/sbin/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0750"
+  loop:
+    - { src: cloud1-health.py.j2, dest: cloud1-health }
+    - { src: cloud1-backup.sh.j2, dest: cloud1-backup }
+    - { src: cloud1-restore.sh.j2, dest: cloud1-restore }
+
+- name: Install the systemd units
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    mode: "0644"
+    content: "{{ item.content }}"
+  loop:
+    - name: cloud1-health.service
+      content: |
+        [Unit]
+        Description=Cloud-1 health check
+        After=docker.service
+        Requires=docker.service
+
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/cloud1-health
+        # A failing check is reported by the script itself; do not mark the unit failed forever.
+        SuccessExitStatus=0 1
+    - name: cloud1-health.timer
+      content: |
+        [Unit]
+        Description=Run the Cloud-1 health check every minute
+
+        [Timer]
+        OnBootSec=2min
+        OnUnitActiveSec=1min
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+    - name: cloud1-backup.service
+      content: |
+        [Unit]
+        Description=Cloud-1 database backup
+        After=docker.service
+        Requires=docker.service
+
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/cloud1-backup
+    - name: cloud1-backup.timer
+      content: |
+        [Unit]
+        Description=Nightly Cloud-1 database backup
+
+        [Timer]
+        OnCalendar=*-*-* 03:15:00
+        Persistent=true
+
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Enable the timers
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop:
+    - cloud1-health.timer
+    - cloud1-backup.timer

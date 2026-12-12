@@ -1,0 +1,13 @@
+#!/bin/bash
+# Load a dump made by cloud1-backup back into MariaDB: cloud1-restore <file.sql.gz>
+set -euo pipefail
+
+FILE="${1:?usage: cloud1-restore <file.sql.gz>}"
+[ -f "${FILE}" ] || { echo "no such file: ${FILE}" >&2; exit 1; }
+gzip -t "${FILE}"
+set -a
+. "{{ cloud1_app_dir }}/.env"
+set +a
+
+gunzip -c "${FILE}" | docker exec -i -e MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" cloud1-mariadb mariadb -uroot
+echo "restored ${FILE}"
