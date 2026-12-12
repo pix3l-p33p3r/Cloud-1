@@ -20,9 +20,51 @@
       ansible.builtin.assert:
         that:
           - (playbook_dir ~ '/.env') is file
-          - "('{' ~ '{') not in (lookup('ansible.builtin.file', playbook_dir ~ '/.env').splitlines() | reject('match', '^\\s*#') | join('\n'))"
+        fail_msg: No .env file. Run make setup (or make env for readable random passwords).
+        quiet: true
+
+    - name: Require every key in .env
+      vars:
+        cloud1_required_keys:
+          - MYSQL_ROOT_PASSWORD
+          - MYSQL_DATABASE
+          - MYSQL_USER
+          - MYSQL_PASSWORD
+          - WP_ADMIN_USER
+          - WP_ADMIN_PASSWORD
+          - WP_ADMIN_EMAIL
+          - WP_USER
+          - WP_USER_PASSWORD
+          - WP_USER_EMAIL
+      ansible.builtin.assert:
+        that:
+          - cloud1_required_keys | difference(cloud1_env.keys() | list) | length == 0
+        fail_msg: ".env is missing: {{ cloud1_required_keys | difference(cloud1_env.keys() | list) | join(', ') }}. Compare it with .env.example."
+        quiet: true
+
+    # A quote, $, backslash, space or {{ in a value would be read differently by Compose, the
+    # shell and Jinja than by you. Readable passwords (make env) never contain them.
+    - name: Reject characters in .env values that break Compose, shell or Jinja
+      vars:
+        cloud1_bad_keys: >-
+          {{ cloud1_env | dict2items
+             | selectattr('value', 'search', '[\x27\x22\x24\x5c\x5c ]|\x7b\x7b|\x7d\x7d')
+             | map(attribute='key') | list }}
+      ansible.builtin.assert:
+        that:
+          - cloud1_bad_keys | length == 0
         fail_msg: >-
-          Missing or invalid .env file. Run make setup, check .env, and avoid Jinja braces in values.
+          .env values must not contain quotes, $, backslashes, spaces or braces. Fix: {{ cloud1_bad_keys | join(', ') }}.
+          Letters, digits and - _ . @ + = are safe.
+        quiet: true
+
+    - name: Require a sensible number of web nodes
+      ansible.builtin.assert:
+        that:
+          - cloud1_web_nodes | int == cloud1_web_nodes
+          - cloud1_web_nodes >= 2
+          - cloud1_web_nodes <= 6
+        fail_msg: cloud1_web_nodes must be 2 to 6 (the correction wants at least two servers).
         quiet: true
 
     - name: Require valid credentials in .env

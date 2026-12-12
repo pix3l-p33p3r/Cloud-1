@@ -41,7 +41,7 @@
   community.docker.docker_compose_v2_exec:
     project_src: "{{ cloud1_app_dir }}"
     project_name: cloud1
-    service: nginx
+    service: lb
     argv:
       - nginx
       - -s
@@ -59,4 +59,4 @@
       set -e
       cp /etc/letsencrypt/live/{{ cloud1_domain }}/fullchain.pem {{ cloud1_data_dir }}/certs/fullchain.pem
       cp /etc/letsencrypt/live/{{ cloud1_domain }}/privkey.pem {{ cloud1_data_dir }}/certs/privkey.pem
-      docker compose --project-directory {{ cloud1_app_dir }} exec -T nginx nginx -s reload
+      docker compose --project-directory {{ cloud1_app_dir }} exec -T lb nginx -s reload
