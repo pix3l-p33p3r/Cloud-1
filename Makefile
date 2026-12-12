@@ -1,34 +1,87 @@
-# make           local test: create an Ubuntu 20.04 VM, deploy, check (VMS=2 for two)
-# make down      delete the local test VM(s)
-# make setup     install Ansible, create .env and inventory/hosts.ini (existing files are kept)
-# make deploy    deploy to the servers in inventory/hosts.ini
-# "make" and "make deploy" run the setup themselves.
+# Run "make" for the list of commands.
 
 VMS ?= 1
+N ?= 2
 BIN := .venv/bin/
+INV := inventory/hosts.ini
+CONFIG_DIR := $(or $(CLOUD1_CONFIG),$(HOME)/.config/cloud-1)
 
-.PHONY: local down setup deploy
+# .env and $(INV) are links to the private folder above (see scripts/link-config.sh), so a
+# wiped /goinfre or a fresh clone never loses them. Link before anything reads the inventory.
+ifeq ($(wildcard $(INV)),)
+$(shell ./scripts/link-config.sh >/dev/null 2>&1)
+endif
+
+HOST := $(shell sed -n 's/.*ansible_host=\([^ ]*\).*/\1/p' $(INV) 2>/dev/null | head -1)
+SSHUSER := $(or $(shell sed -n 's/.*ansible_user=\([^ ]*\).*/\1/p' $(INV) 2>/dev/null | head -1),root)
+SSH := ssh -o StrictHostKeyChecking=accept-new $(SSHUSER)@$(HOST)
+
+.PHONY: help setup link env deploy creds check demo backup restore compose local down
+
+help:
+	@echo 'Cloud-1: WordPress behind a load balancer, deployed with Ansible'
+	@echo
+	@echo '  make env          write .env with readable random logins and passwords'
+	@echo '  make deploy       install everything, then show the logins (N=4 for 4 web nodes)'
+	@echo '  make creds        show the logins again (FORMAT=json for JSON)'
+	@echo '  make check        run the checks on the server'
+	@echo '  make demo         evaluator demo: balancing, session, upload, ports'
+	@echo '  make backup       copy a database dump to $(CONFIG_DIR)/backups'
+	@echo '  make restore FILE=<a dump made by make backup>'
+	@echo '  make local        test in a local VM (VMS=2 for two); make down deletes it'
+	@echo
+	@echo 'First time:  make env && edit $(INV) && make deploy'
+
+setup: collections/.installed link
+
+link:
+	@./scripts/link-config.sh
+
+env: link
+	./scripts/gen-env.sh $(if $(FORCE),--force)
+
+define need_real_host
+	@! grep -qE '^[^#]*ansible_host=192\.0\.2\.' $(INV) || \
+	  { echo 'Put your server IP in $(INV) first (it still has the 192.0.2.x placeholders).'; \
+	    echo 'To test on this machine instead, run: make local'; exit 1; }
+endef
+
+deploy: setup
+	$(need_real_host)
+	$(BIN)ansible-playbook -i $(INV) playbook.yml -e '{"cloud1_web_nodes": $(N)}'
+	@./scripts/show-creds.sh
+
+creds:
+	@./scripts/show-creds.sh $(if $(filter json,$(FORMAT)),--json)
+
+check: setup
+	$(need_real_host)
+	$(BIN)ansible cloud1 -i $(INV) -b -m script -a scripts/eval-check.sh
+
+demo: setup
+	$(need_real_host)
+	./scripts/demo.sh
+
+backup: setup
+	$(need_real_host)
+	@mkdir -p $(CONFIG_DIR)/backups
+	@f=$$($(SSH) /usr/local/sbin/cloud1-backup) && scp -q $(SSHUSER)@$(HOST):$$f $(CONFIG_DIR)/backups/ && echo "saved $(CONFIG_DIR)/backups/$$(basename $$f)"
+
+restore: setup
+	$(need_real_host)
+	@test -n '$(FILE)' || { echo 'usage: make restore FILE=<a dump from make backup>'; exit 1; }
+	scp -q '$(FILE)' $(SSHUSER)@$(HOST):/tmp/restore.sql.gz
+	$(SSH) 'cloud1-restore /tmp/restore.sql.gz'
+
+# Developers only: rewrite docker-compose.yml (repo root) from the Ansible template.
+compose:
+	python3 scripts/render-compose.py
 
 local: setup
 	./scripts/local-vm.sh up $(VMS)
 
 down:
 	./scripts/local-vm.sh down
-
-setup: collections/.installed .env inventory/hosts.ini
-
-# No prerequisites on purpose: these are copied only when missing.
-.env:
-	cp .env.example .env
-
-inventory/hosts.ini:
-	cp inventory/hosts.example.ini inventory/hosts.ini
-
-deploy: setup
-	@! grep -qE '^[^#]*ansible_host=192\.0\.2\.' inventory/hosts.ini || \
-	  { echo 'make deploy is for a cloud server: put its IP in inventory/hosts.ini and strong passwords in .env.'; \
-	    echo 'For the local test VM, run: make'; exit 1; }
-	$(BIN)ansible-playbook -i inventory/hosts.ini playbook.yml
 
 # ansible-core 2.20 rejects Python 3.8, which Ubuntu 20.04 ships.
 $(BIN)ansible:
