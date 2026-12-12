@@ -1,325 +1,402 @@
-# Cloud-1
+# ☁️ Cloud-1 — deploying WordPress so you can stop f*cking it up by hand
 
-Automated deployment of an Inception-like WordPress stack (nginx, WordPress, phpMyAdmin, MariaDB) with Ansible and Docker Compose. Subject v7.1.
+![clown](./ressource/memes/clown-makeup.jpg)
 
-## Quick start
+![ansible](https://img.shields.io/badge/deploy-Ansible-black?logo=ansible)
+![docker](https://img.shields.io/badge/runs-Docker%20Compose-2496ED?logo=docker&logoColor=white)
+![nodes](https://img.shields.io/badge/web%20nodes-2%2B-success)
+![tls](https://img.shields.io/badge/TLS-yes%20(self--signed)-orange)
+![money](https://img.shields.io/badge/extra%20cost-%240-brightgreen)
+![mood](https://img.shields.io/badge/mood-homicidal-red)
 
-**Cloud server (used for the defense).** The control machine needs Python 3.10+.
+You know what pisses me off? People who **SSH into prod and "just fix one thing."**
+One load balancer. Two web nodes. One database that no bot on Earth can touch.
+**One command.** Because your hands are not a deployment tool, Kevin.
 
-```sh
-make setup
+```
+make env  →  put the IP in inventory/hosts.ini  →  make deploy  →  logins print on screen
 ```
 
-This installs Ansible and creates `.env` and `inventory/hosts.ini`. Put your server IP and SSH user in `inventory/hosts.ini`, and strong passwords in `.env` (see below). Then deploy:
+> 🤖 Cursor / AI agent? Skip the jokes, read **[RAPPORT.md](./RAPPORT.md)**: every change, every why.
 
-```sh
-make deploy
+---
+
+## 🧠 The whole thing in one picture
+
+```
+                  THE INTERNET (9 billion bots + your ex)
+                              │
+                         80 / 443 only
+                              ▼
+                     ┌─────────────────┐
+                     │  lb  (nginx)    │  ← the ONLY hole that's open. Choose wisely.
+                     │  TLS · random   │
+                     └───┬─────────┬───┘
+              random ┌───┘         └───┐ random          /phpmyadmin/
+                     ▼                 ▼                       │
+              ┌────────────┐    ┌────────────┐                 ▼
+              │ web-1      │    │ web-2      │           ┌────────────┐
+              │ nginx+php  │    │ nginx+php  │           │ phpMyAdmin │
+              └─────┬──────┘    └─────┬──────┘           └─────┬──────┘
+                    │  shared folder  │                        │
+                    └───────┬─────────┴────────────────────────┘
+                            ▼
+                     ┌─────────────┐
+                     │  MariaDB    │  ← no port, no route out, no visitors. A monk.
+                     └─────────────┘
 ```
 
-Keep one line per server under `[cloud1]` in the inventory. `make setup` never overwrites your files.
-
-**Local rehearsal** (VirtualBox, `xorriso`, `curl`, `ssh`, about 6 GB free):
-
-```sh
-make
-```
-
-`make` creates an Ubuntu 20.04 VM at `192.168.56.10`, deploys to it and checks it. `make down` deletes the VM. `make deploy` is only for cloud servers.
-
-`make VMS=2` creates two VMs. Disks go to `/goinfre/<user>/cloud-1-vm`, else `/var/tmp`; set `CLOUD1_CACHE` to change this.
-
-## Credentials and what to fill in
-
-This is a learning project, so the example credentials are written here.
-
-### Local VM: nothing to fill in
-
-`make` creates `.env` with these values.
-
-| Where | Address | User | Password |
-| --- | --- | --- | --- |
-| WordPress admin | `https://192.168.56.10/wp-admin/` | `boss` | `boss` |
-| WordPress author | `https://192.168.56.10/wp-admin/` | `wpauthor` | `wpauthor` |
-| phpMyAdmin | `https://192.168.56.10/phpmyadmin/` | `wpuser` | `wpuser` |
-| phpMyAdmin (database root) | `https://192.168.56.10/phpmyadmin/` | `root` | `root` |
-
-### Cloud server: two files to fill in
-
-Run `make setup` first. It creates both files.
-
-**1. `inventory/hosts.ini`**: put your server IP and SSH user.
-
-```ini
-[cloud1]
-cloud1-1 ansible_host=<server IP> ansible_user=root
-
-[cloud1:vars]
-ansible_python_interpreter=/usr/bin/python3
-```
-
-**2. `.env`**: the short passwords above are refused on a public address. Replace each `<strong-password>` placeholder with a unique random value (for example from `openssl rand -base64 18`):
-
-```sh
-MYSQL_ROOT_PASSWORD=<strong-password>
-MYSQL_DATABASE=wordpress
-MYSQL_USER=wpuser
-MYSQL_PASSWORD=<strong-password>
-WP_ADMIN_USER=boss
-WP_ADMIN_PASSWORD=<strong-password>
-WP_ADMIN_EMAIL=boss@example.com
-WP_USER=wpauthor
-WP_USER_PASSWORD=<strong-password>
-WP_USER_EMAIL=author@example.com
-LETSENCRYPT_EMAIL=
-```
-
-Rules the playbook checks:
-
-- No password is empty, no value contains `{{`, and no WordPress username contains `admin`.
-- On a public address, each password has 8 characters or more, differs from the login name, and is not a placeholder.
-
-Set the passwords **before the first deploy**. Changing them later does not update the database. On the local VM, apply new values with `make down && make`.
-
-**Optional SSH IP restriction**: to allow SSH only from known IPs instead of anywhere, set `cloud1_ssh_allowed_cidrs` in `group_vars/all/vars.yml` (or pass `-e '{"cloud1_ssh_allowed_cidrs":["<your-ip>/32"]}'` to `ansible-playbook`).
-
-## Architecture
+![thinking](./ressource/memes/thinking-other-women.jpg)
 
 ```mermaid
 flowchart LR
-  PC["Your PC: Ansible"] -- SSH --> Server
-  Internet -- "22, 80, 443 only" --> FW["UFW + DOCKER-USER"]
-  subgraph Server
-    FW --> nginx
-    nginx -- "/ (FastCGI :9000)" --> wordpress
-    nginx -- "/phpmyadmin/ (HTTP :80)" --> phpmyadmin
-    wordpress -- ":3306" --> mariadb
-    phpmyadmin -- ":3306" --> mariadb
-  end
+    V([Visitor]) -->|80 / 443| LB[lb · nginx]
+    LB -->|random| W1[web-1]
+    LB -->|random| W2[web-2]
+    LB -->|/phpmyadmin/| PMA[phpMyAdmin]
+    W1 --> DB[(MariaDB)]
+    W2 --> DB
+    PMA --> DB
+    classDef open fill:#d6f5d6,stroke:#2d8a2d;
+    classDef closed fill:#fde2e2,stroke:#b33;
+    class LB open;
+    class W1,W2,PMA,DB closed;
 ```
 
-| Container | Image | Published ports | Data on the server |
-| --- | --- | --- | --- |
-| `cloud1-nginx` | `nginx:1.27-alpine` | 80, 443 | `/srv/cloud-1/data/certs` (read only) |
-| `cloud1-wordpress` | `wordpress:6.6-php8.2-fpm` | none | `/srv/cloud-1/data/wordpress` |
-| `cloud1-phpmyadmin` | `phpmyadmin:5.2-apache` | none | none |
-| `cloud1-mariadb` | `mariadb:10.11` | none | `/srv/cloud-1/data/mariadb` |
+🟢 public: `lb` &nbsp; 🔴 private: everything else. Like your browser history.
 
-| File | Job |
-| --- | --- |
-| `playbook.yml` | checks the inputs, then runs the four roles |
-| `roles/common` | base packages |
-| `roles/docker` | Docker Engine and Compose, started at boot |
-| `roles/firewall` | UFW and the `DOCKER-USER` rules |
-| `roles/app` | TLS, nginx config, Compose stack, WordPress setup, final checks |
-| `app/docker-compose.yml` | the services, networks and volumes |
-| `group_vars/all/vars.yml` | settings; reads credentials from `.env` |
+![distracted](./ressource/memes/distracted-boyfriend.jpg)
 
-## About older Cloud-1 evaluation scales
+---
 
-Older evaluation scales for Cloud-1 graded a load-balanced, autoscaled site with a CDN and a separate database host. Subject v7.1 asks for none of this: it asks for an automated, Compose-based deployment that can target several servers in parallel. Ask your evaluator to use the v7.1 scale. If a question from an older scale comes up:
-
-| Old scale item | In v7.1? | Honest answer here |
-| --- | --- | --- |
-| Log in as root, named after your login or email | Not stated | Use the account your provider or 42 gives you; ask staff if a name is required |
-| Site is a working WordPress | Yes | Step 3 |
-| Two servers, visitors sent randomly to one | No | Several servers can be deployed in parallel, each an independent site |
-| Database separate from web servers | No | Separate container, same server |
-| CSS served from a CDN | No | Not done. A CDN serves static files from places near the visitor and unloads the server |
-| Session kept across instances | No | One instance per site |
-| Post and image visible on all instances | Partly | Post and image work and persist; servers do not share them |
-| Architecture diagram in the repository | Good practice | Diagram above |
-| Autoscaling | No | Not done. It adds or removes servers behind a load balancer according to load |
-| Replacement of a failed server, alerts | No | Not done. Containers restart automatically; a lost server is redeployed with `make deploy` |
-| Database failure | Partly | Step 9 |
-| Only 80/443 public, SSH restricted to known IPs | Partly | Database is closed. SSH (22) can be restricted via `cloud1_ssh_allowed_cidrs` |
-| Cost control | Yes | Step 11 |
-
-## Before the defense
-
-- [ ] Server(s) running, and `ssh root@<IP>` works with your key. Two servers let you show parallel deployment.
-- [ ] `inventory/hosts.ini` and `.env` filled. On a public address the playbook refuses short passwords, placeholders, and passwords equal to the login name.
-- [ ] Rehearse every step below on the real server, including Let's Encrypt if you use a domain.
-- [ ] `git status` is clean and everything is pushed.
-
-Optional domain and trusted certificate: point a name (for example from DuckDNS) at the server, then set `cloud1_domain` and `cloud1_tls_mode: letsencrypt` in `group_vars/all/vars.yml`. One domain means one server.
-
-## Defense, step by step
-
-Set the server address once in your terminal. The commands below use `$IP`. For a cloud server, put its IP instead.
+## 🚀 Deploy (3 steps, one brain cell required)
 
 ```sh
-export IP=192.168.56.10
+make env        # readable random logins → .env (never in git)
+make setup      # makes inventory/hosts.ini
+# edit it:      cloud1-1 ansible_host=<IP> ansible_user=root
+make deploy     # go touch grass for 5 minutes
 ```
 
-On the local VM, `ssh` also needs the VM key. Run these two lines too, so that the `ssh` commands below work as written. If you rebuilt the VM, the second line removes the old host key.
+![waiting](./ressource/memes/waiting-skeleton.jpg)
+
+At the end it **hands you the passwords**, because remembering them was never your strong suit:
+
+```
+Server <IP>
+  site         https://<IP>/
+  wp-admin     https://<IP>/wp-admin/
+  phpMyAdmin   https://<IP>/phpmyadmin/
+
+SERVICE                USER                   PASSWORD
+WordPress admin        clever_seal            Maple-Harbor-Island-67
+WordPress author       brave_otter            Cedar-Ocean-Lemon-42
+phpMyAdmin / MariaDB   db_koala               River-Amber-Coral-18
+MariaDB root           root                   Forest-Daisy-Pebble-73
+```
+
+*(fake, relax. yours are random, saved in gitignored `credentials.txt`. `make creds FORMAT=json` for the nerds.)*
+
+### 🔒 Your secrets never live in the repo (so a wipe can't nuke them)
+
+```
+ ~/.config/cloud-1/            ← survives logout, /goinfre wipes, fresh clones
+   ├── .env                    passwords
+   ├── hosts.ini               server IP
+   ├── credentials.txt         from make creds / make deploy
+   └── backups/                from make backup
+
+ <repo>/.env             ──symlink──►  ~/.config/cloud-1/.env
+ <repo>/inventory/hosts.ini ─symlink─►  ~/.config/cloud-1/hosts.ini
+```
 
 ```sh
-alias ssh='ssh -i /goinfre/$USER/cloud-1-vm/id_ed25519'
-ssh-keygen -R $IP
+git clone … && cd Cloud-1 && make     # any make command relinks them. Nothing to redo.
+CLOUD1_CONFIG=/some/folder make …     # use another folder
 ```
 
-### 1. Repository and secrets
+Existing real files are copied there once, never overwritten.
 
-**Asked:** "Is this your repository? Are there passwords or keys in it?"
+### Passwords: ❌ Trash vs ✅ God-Tier
 
-**Do:**
-```sh
-git clone -b "$(git branch --show-current)" "$(git remote get-url origin)" /tmp/cloud-1-check
-cd /tmp/cloud-1-check
-./scripts/secrets-check.sh
-git ls-files
-cd -
+```diff
+- MYSQL_PASSWORD=admin123
+- WP_ADMIN_USER=admin
++ MYSQL_PASSWORD=River-Amber-Coral-18
++ WP_ADMIN_USER=clever_seal
 ```
 
-**Know:** `.env` and `inventory/hosts.ini` are in `.gitignore`. Only `.env.example` and `hosts.example.ini` are committed. The example passwords are public, so a public server must use others.
+![kermit](./ressource/memes/evil-kermit.jpg)
 
-### 2. Automated deployment
+![pawn](./ressource/memes/pawn-stars.jpg)
 
-**Asked:** "Deploy the site with your script only."
+---
 
-**Do:** `make deploy`, then run it a second time.
+## 🎮 Every command
 
-**Know:**
-- Ansible connects over SSH. The server needs only SSH and Python.
-- *Inventory* lists the servers, *playbook* lists what to do, *roles* group the tasks.
-- *Idempotent*: a task changes something only if needed, so the second run reports `changed=0`.
-- Order: checks, packages, Docker, firewall, certificate, Compose, WordPress setup (wp-cli), verification.
-
-### 3. The site works
-
-**Asked:** "Show the WordPress site and the database."
-
-**Do:** open `https://$IP/`, log in at `https://$IP/wp-admin/`, publish a post with a photo. Open `https://$IP/phpmyadmin/`, log in with the database user, and show the post in the `wp_posts` table.
-
-**Know:** the browser warns because the certificate is self-signed. Logins are in `.env`.
-
-### 4. URL routing
-
-**Asked:** "Does each URL reach the correct service?"
-
-**Do:**
-```sh
-curl -sI http://$IP/ | head -3
-curl -sk -o /dev/null -w '%{http_code}\n' https://$IP/
-curl -skI https://$IP/phpmyadmin
+```
+make env            random logins
+make deploy         install + show logins
+make creds          show logins again
+make check          is it alive?
+make demo           prove it to the evaluator
+make deploy N=4     more nodes (bigger is better, ladies)
+make backup         DB dump → ./backups
+make restore FILE=  DB back from the dead
+make local / down   test in a VirtualBox VM
 ```
 
-Expected: a 301 redirect to HTTPS, then `200`, then a 301 redirect to `/phpmyadmin/`.
+![brain](./ressource/memes/expanding-brain.jpg)
 
-**Know:** nginx is a *reverse proxy*. It sends PHP to WordPress with FastCGI and `/phpmyadmin/` to phpMyAdmin with HTTP. `location ^~` stops the PHP rule from capturing phpMyAdmin pages.
+---
 
-### 5. TLS
+## ✅ Correction steps (the defense, speedrun)
 
-**Asked:** "Do you use TLS?"
+![cinema](./ressource/memes/absolute-cinema.jpg)
 
-**Do:**
-```sh
-echo | openssl s_client -connect $IP:443 2>/dev/null | openssl x509 -noout -subject -dates
+Tick the box. Show the result. Say the line. Don't f*ck it up.
+
+```
+[ ] 1  Front       https://<IP>/                  footer: "Served by web-N (<IP>)"
+[ ] 2  Infra       make demo                      web-1 AND web-2 answer
+[ ] 3  CDN         view-source → "jsdelivr"       CSS comes from a CDN
+[ ] 4  Sessions    log in, refresh 10x            never kicked out
+[ ] 5  Sync        post + image                   shows on both nodes
+[ ] 6  Schema      the picture above              explain it
+[ ] 7  Scale       make deploy N=4 → N=2          more nodes, then back
+[ ] 8  HA          docker kill cloud1-web-1       site lives, node returns
+[ ] 9  HA 2        docker stop cloud1-mariadb     down, then back, data intact
+[ ] 10 Security    nmap -Pn <IP>                  only 22 / 80 / 443
+[ ] 11 Cost        one small server               $0 extra
 ```
 
-**Know:** TLS encrypts the traffic. A self-signed certificate encrypts but does not prove identity. Let's Encrypt proves control of a domain name and needs one. Only TLS 1.2 and 1.3 are accepted.
+### 1 · Front
 
-### 6. Containers and Compose
+```
+ https://<IP>/        (self-signed cert: "Advanced → Proceed". Yes, it's fine, grow up.)
 
-**Asked:** "Show your containers and your `docker-compose.yml`. Why separate containers?"
-
-**Do:** `ssh root@$IP docker ps`, then open `app/docker-compose.yml`.
-
-**Know:**
-- One service per container: each can be restarted, updated and inspected alone.
-- Containers find each other by service name on a Docker network.
-- `public` and `private` networks: only nginx is on `public`.
-- *Volumes* keep data outside the containers.
-- `restart: always`, `healthcheck`, and `depends_on` (WordPress waits for a healthy database).
-- Official images with our own Compose file and nginx config. No Inception images are reused.
-
-### 7. Reboot and persistence
-
-**Asked:** "Reboot the server. Is the site back, with its content?"
-
-**Do:**
-```sh
-ssh root@$IP reboot
+   ┌──────────────────────────────────────┐
+   │  Hello world!                        │
+   │      Served by web-2 (203.0.113.7)   │   ← changes on refresh
+   └──────────────────────────────────────┘
+ one node on purpose:  /_node/web-1/   /_node/web-2/
 ```
 
-Wait about a minute, then reload the site and the post from step 3.
+![harold](./ressource/memes/hide-pain-harold.jpg)
 
-**Know:** Docker starts at boot, `restart: always` brings the containers back, and the data is in `/srv/cloud-1/data` on the server disk.
-
-**Show a crash as well:**
-```sh
-ssh root@$IP "docker exec cloud1-wordpress sh -c 'kill 1'"
-ssh root@$IP docker ps
-```
-
-The container is running again.
-Use this, not `docker kill`: Docker does not restart a container you stop by hand.
-
-### 8. Security
-
-**Asked:** "Can I reach the database from the internet?"
-
-**Do:**
-```sh
-for p in 22 80 443 3306 9000; do nc -z -w 3 $IP $p && echo "$p open" || echo "$p closed"; done
-ssh root@$IP 'ufw status; iptables -S DOCKER-USER; ss -tln'
-```
-
-Expected: 22, 80 and 443 open; 3306 and 9000 closed.
-
-**Know:** the database publishes no port and is only on the private network. Docker writes its own firewall rules that bypass UFW, so `DOCKER-USER` filters that traffic too. Passwords are hidden from Ansible output (`no_log`).
-
-### 9. Database failure
-
-**Asked:** "What happens if the database goes down?"
-
-**Answer:**
-- Container crash: it restarts automatically with the same data.
-- Server reboot: same.
-- Server or disk lost: the data is lost unless you have a backup. There is no automatic backup.
-
-**Manual backup:**
-```sh
-ssh root@$IP 'docker exec cloud1-mariadb sh -c "mariadb-dump -uroot -p\"\$MYSQL_ROOT_PASSWORD\" wordpress"' > ~/wordpress-backup.sql
-```
-
-### 10. Several servers in parallel
-
-**Asked:** "Deploy on more than one server."
-
-**Do:** add a second line under `[cloud1]` in `inventory/hosts.ini`, run `make deploy`.
-
-**Know:** Ansible runs each task on all servers at the same time (`forks = 10` in `ansible.cfg`). Each server is an independent site with its own data.
-
-### 11. Cost
-
-**Asked:** "How did you size the server? What does it cost?"
-
-**Do:** show your provider console: server type, price, remaining credit.
-
-**Know:** a small instance (2 GB of memory) is enough for this stack. Stop or delete servers you do not use.
-
-## Questions to expect
-
-| Question | Short answer |
-| --- | --- |
-| Why Ansible and not a shell script? | No agent on the server, idempotent, many servers at once |
-| Container or virtual machine? | A container shares the host kernel and is lighter; a VM runs its own kernel |
-| Image or container? | The image is the read-only template; the container is a running instance |
-| Why is nginx not in the WordPress container? | One service per container; nginx serves files and passes PHP to PHP-FPM |
-| Why does `.env` stay out of git? | It holds the passwords |
-| You changed a password in `.env` and the site broke. Why? | The database keeps the password from its first start |
-| Why a `.venv` with an older Ansible? | Ansible 2.20 cannot manage Python 3.8, which Ubuntu 20.04 ships |
-
-## Checks
-
-The first command looks for secrets in tracked files. The second checks containers, routing and the closed database port.
+### 2 · Two servers, random, separate DB
 
 ```sh
-./scripts/secrets-check.sh
-ssh root@$IP 'bash -s' < scripts/eval-check.sh
+for i in $(seq 20); do curl -ksI https://<IP>/ | grep -i x-served-by; done
 ```
 
-## After the defense
+```
+x-served-by: web-1
+x-served-by: web-2      ← mixed = random = ✅
+x-served-by: web-2
+x-served-by: web-1
+```
 
-Delete the servers in your provider console. A forgotten server keeps costing money.
+`docker ps` → `cloud1-mariadb` is its own container with **no published port**. Untouchable. Like a Kardashian.
+
+### 3 · CDN
+
+```html
+<link rel='stylesheet' href='https://cdn.jsdelivr.net/npm/normalize.css@8.0.1/normalize.css'>
+```
+
+![doge](./ressource/memes/buff-doge-cheems.jpg)
+
+![fry](./ressource/memes/futurama-fry.jpg)
+
+> **"Why a CDN?"** Files come from a server next to the visitor. Faster for them, less load for us. Your single server is not a pack mule.
+
+### 4 · Sessions
+
+```
+log in on /wp-admin/ → refresh 10x
+node:  web-1 web-2 web-2 web-1 web-1 ...   still logged in ✅
+why:   same database + same wp-config.php (same salts)
+```
+
+### 5 · Sync
+
+```
+upload image on node A ─┐
+                        ├─► same wp-content folder + same DB ─► visible on node B
+publish post on node A ─┘
+```
+
+### 6 · Scale
+
+```
+make deploy N=4    web-3, web-4 start · lb rewrites itself · site never blinks
+make deploy N=2    back to normal. Shrinkage is natural, relax.
+```
+
+> ⚠️ **Honest bit:** on demand, not auto-on-traffic. A real autoscaler needs more machines = more money. We're running on a client's credit and a prayer.
+
+### 7 · HA: kill things on purpose
+
+```sh
+docker kill cloud1-web-1        # murder
+# site: still up (lb steps over the corpse)
+# ~1 min: web-1 is back  (restart: always + health timer)
+docker kill cloud1-web-1 cloud1-web-2   # double homicide
+# health timer revives both. Necromancy, but legal.
+```
+
+![batman](./ressource/memes/batman-slap.jpg)
+
+```
+timer (every minute) ──► cloud1-health ──► stopped?  ──► docker start ──► reload lb
+                                      └──► down/up?  ──► journal + optional e-mail
+```
+
+Alerts: `journalctl -u cloud1-health` always. E-mail only if `ALERT_EMAIL` + `SMTP_*` are in `.env`.
+
+### 8 · DB dies
+
+```
+ Container crashes   → Docker restarts it            → nothing lost
+ Data lost           → make restore FILE=backups/…   → lose < 24 h (nightly 03:15)
+ Whole machine dies  → ❌ not covered (one server). Pray. Or pay.
+```
+
+```sh
+docker stop cloud1-mariadb    # site: DB error page
+docker start cloud1-mariadb   # site: back, posts intact
+```
+
+![drowning](./ressource/memes/mother-drowning.jpg)
+
+![flex](./ressource/memes/flex-tape.jpg)
+
+### 9 · Security
+
+```
+ internet ─► 22   SSH    key only (+ optional IP allowlist)
+          ─► 80   HTTP   → bounced to HTTPS
+          ─► 443  HTTPS  TLS 1.2+
+          ─✗ 3306, 9000, everything else     BLOCKED. Closed. Not tonight, Josephine.
+ DB: only reachable from web-N + phpMyAdmin, on an internal Docker network
+```
+
+![soldier](./ressource/memes/soldier-child.jpg)
+
+### ❌ Trash vs ✅ God-Tier
+
+```
+❌ ports: ["3306:3306"]            ✅ no ports at all (internal network)
+❌ passwords in git                ✅ .env is gitignored, scanned by secrets-check
+❌ SSH open to the planet          ✅ cloud1_ssh_allowed_cidrs
+❌ one giant container             ✅ 1 process = 1 container
+```
+
+![hackerman](./ressource/memes/roll-safe.jpg)
+
+### 10 · Cost
+
+```
+ 1 Droplet · 0 managed LB · 0 extra servers · 0 domains bought · self-signed cert
+ < 2 GB RAM? a 2 GB swap file is added automatically
+```
+
+![reaper](./ressource/memes/grim-reaper.jpg)
+
+---
+
+## 📜 The subject, in ticks
+
+```
+✅ Fully automated (Ansible)           make deploy
+✅ Reboot-proof                        restart: always · data in /srv/cloud-1/data
+✅ Many servers in parallel            one line per server in the inventory
+✅ Only needs SSH + Python             Ubuntu 20.04-like is enough
+✅ 1 process = 1 container             official images only
+✅ DB not reachable from internet      no published port; make check fails otherwise
+✅ docker-compose.yml                  repo root
+✅ TLS                                 self-signed or Let's Encrypt
+✅ URL-based routing                   / → WordPress · /phpmyadmin/ → phpMyAdmin
+```
+
+![boromir](./ressource/memes/one-does-not-simply.jpg)
+
+---
+
+## 🔄 Reboot test
+
+```sh
+ssh root@<IP> reboot      # wait ~1 min
+make check                # all OK
+# log in: posts + images still there
+```
+
+![bike](./ressource/memes/bike-fall.jpg)
+
+---
+
+## 🛡️ Evaluator questions
+
+```
+Why Ansible?                 No agent, idempotent
+Container vs VM?             Shares the kernel, lighter
+Why a shared folder?         Upload once, seen everywhere
+Session survives?            Same salts + one DB
+Changed a password, broke?   DB keeps its first one
+```
+
+![monkey](./ressource/memes/monkey-puppet.jpg)
+
+> ⚠️ **Honest limit.** The "servers" are web **nodes (containers)** on **one machine**. The client isn't paying for more. If the whole machine dies, the site dies. Add hosts to the inventory for real separate machines.
+
+![trophy](./ressource/memes/trophy.jpg)
+
+![change](./ressource/memes/change-my-mind.jpg)
+
+---
+
+## 🧰 Rules the playbook enforces (so you can't be a moron)
+
+```diff
+- empty password                       → refused
+- WordPress user called "admin"        → refused
+- password == login (on a public IP)   → refused
+- password < 8 chars (public IP)       → refused
+- quotes, $, \, spaces, {{ in values   → refused
+```
+
+![mocking](./ressource/memes/mocking-spongebob.jpg)
+
+---
+
+## 📁 Where stuff lives
+
+```
+playbook.yml                 common → docker → firewall → app
+roles/app/templates/         compose · nginx lb · nginx node · health · backup
+roles/app/files/             cloud1-node.php  (footer + CDN stylesheet)
+docker-compose.yml           readable copy of the template   (make compose)
+scripts/                     gen-env · show-creds · demo · eval-check · make-memes
+ressource/                   subject + correction PDFs, and the memes (yes, committed)
+RAPPORT.md                   every change + why (for humans and AI agents)
+```
+
+### Memes missing?
+
+```sh
+./scripts/fetch-memes.sh      # downloads blank templates (curl) + writes captions (Pillow)
+python3 scripts/make-memes.py # only re-draw the captions
+```
+
+![aliens](./ressource/memes/ancient-aliens.jpg)
+
+---
+
+## 🧹 After the defense
+
+```
+DELETE THE SERVER.  A forgotten server = a surprise bill. Don't get f*cked by DigitalOcean.
+```
+
+*Memes © their respective owners, used for a school project. Rant © me, at 3 AM.*
