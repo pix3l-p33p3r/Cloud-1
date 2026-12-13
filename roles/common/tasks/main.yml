@@ -2,13 +2,10 @@
 - name: Install base packages
   ansible.builtin.apt:
     name:
-      - apt-transport-https
       - ca-certificates
       - curl
-      - gnupg
       - iproute2
       - iptables
-      - lsb-release
       - openssl
       - python3
       - python3-apt
@@ -16,3 +13,28 @@
     state: present
     update_cache: true
     cache_valid_time: 3600
+    # Fresh servers often run their own apt jobs at boot.
+    lock_timeout: 300
+
+# Seven containers need about 2 GB. A small server gets a swap file instead of killing MariaDB.
+- name: Read the server RAM
+  ansible.builtin.command: awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo
+  register: cloud1_ram_mb
+  changed_when: false
+
+- name: Create a 2 GB swap file on a server with less than 3 GB of RAM
+  ansible.builtin.shell: |
+    set -e
+    fallocate -l 2G /swapfile
+    chmod 600 /swapfile
+    mkswap /swapfile
+    swapon /swapfile
+  args:
+    creates: /swapfile
+  when: cloud1_ram_mb.stdout | int < 3000
+
+- name: Keep the swap file after a reboot
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    line: /swapfile none swap sw 0 0
+  when: cloud1_ram_mb.stdout | int < 3000

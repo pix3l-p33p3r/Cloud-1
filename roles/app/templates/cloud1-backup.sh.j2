@@ -1,0 +1,18 @@
+#!/bin/bash
+# Dump every database to {{ cloud1_backup_dir }}/db-<date>.sql.gz and keep the newest 7.
+# Run nightly by cloud1-backup.timer, and by: make backup
+set -euo pipefail
+
+DIR="{{ cloud1_backup_dir }}"
+set -a
+. "{{ cloud1_app_dir }}/.env"
+set +a
+
+OUT="${DIR}/db-$(date +%Y%m%d-%H%M%S).sql.gz"
+docker exec -e MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" cloud1-mariadb \
+  mariadb-dump -uroot --all-databases --single-transaction --routines | gzip > "${OUT}.part"
+gzip -t "${OUT}.part"
+mv "${OUT}.part" "${OUT}"
+# shellcheck disable=SC2012
+ls -1t "${DIR}"/db-*.sql.gz | tail -n +8 | xargs -r rm --
+echo "${OUT}"

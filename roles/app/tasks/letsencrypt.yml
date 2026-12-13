@@ -5,13 +5,14 @@
     state: present
     update_cache: true
     cache_valid_time: 3600
+    lock_timeout: 300
 
 - name: Request a Let's Encrypt certificate via webroot
   ansible.builtin.command: >-
     certbot certonly --webroot
     --webroot-path {{ cloud1_data_dir }}/wordpress
     --agree-tos --non-interactive --keep-until-expiring
-    -m {{ vault_letsencrypt_email | default(vault_wp_admin_email) }}
+    -m {{ cloud1_letsencrypt_email }}
     -d {{ cloud1_domain }}
   args:
     creates: "/etc/letsencrypt/live/{{ cloud1_domain }}/fullchain.pem"
@@ -24,6 +25,7 @@
     owner: root
     group: root
     mode: "0644"
+  register: le_chain
 
 - name: Install the Let's Encrypt private key for nginx
   ansible.builtin.copy:
@@ -33,27 +35,28 @@
     owner: root
     group: root
     mode: "0600"
+  register: le_key
 
 - name: Reload nginx to pick up Let's Encrypt certificates
   community.docker.docker_compose_v2_exec:
     project_src: "{{ cloud1_app_dir }}"
     project_name: cloud1
-    service: nginx
+    service: lb
     argv:
       - nginx
       - -s
       - reload
     tty: false
-  changed_when: true
+  when: le_chain is changed or le_key is changed
 
-- name: Install a weekly certbot renew job
-  ansible.builtin.cron:
-    name: cloud1-certbot-renew
-    weekday: "1"
-    hour: "3"
-    minute: "17"
-    job: >-
-      certbot renew --quiet --deploy-hook
-      'cp /etc/letsencrypt/live/{{ cloud1_domain }}/fullchain.pem {{ cloud1_data_dir }}/certs/fullchain.pem
-      && cp /etc/letsencrypt/live/{{ cloud1_domain }}/privkey.pem {{ cloud1_data_dir }}/certs/privkey.pem
-      && docker compose --project-directory {{ cloud1_app_dir }} exec -T nginx nginx -s reload'
+# certbot.timer (from the Ubuntu package) renews; this hook hands the new files to nginx.
+- name: Install the certbot deploy hook
+  ansible.builtin.copy:
+    dest: /etc/letsencrypt/renewal-hooks/deploy/cloud1.sh
+    mode: "0755"
+    content: |
+      #!/bin/sh
+      set -e
+      cp /etc/letsencrypt/live/{{ cloud1_domain }}/fullchain.pem {{ cloud1_data_dir }}/certs/fullchain.pem
+      cp /etc/letsencrypt/live/{{ cloud1_domain }}/privkey.pem {{ cloud1_data_dir }}/certs/privkey.pem
+      docker compose --project-directory {{ cloud1_app_dir }} exec -T lb nginx -s reload

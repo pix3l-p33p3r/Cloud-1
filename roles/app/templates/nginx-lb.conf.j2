@@ -1,0 +1,86 @@
+# Load balancer: the only container that is open to the internet (80 and 443).
+#   /               -> one of the web nodes, picked at random
+#   /_node/web-N/   -> web node N (to show each node on its own)
+#   /phpmyadmin/    -> phpMyAdmin
+# A node that stops answering is skipped (max_fails) and the request goes to the next one.
+
+upstream cloud1_web {
+    random;
+{% for n in range(1, cloud1_web_nodes + 1) %}
+    server web-{{ n }}:80 max_fails=2 fail_timeout=10s;
+{% endfor %}
+    keepalive 16;
+}
+
+# HTTP -> HTTPS. ACME HTTP-01 challenges stay on port 80 for Let's Encrypt.
+server {
+    listen 80 default_server;
+    server_name _;
+
+    location = /_health {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/html;
+        try_files $uri =404;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl default_server;
+    http2 on;
+    server_name {{ cloud1_public_host }} _;
+
+    ssl_certificate     /etc/nginx/certs/fullchain.pem;
+    ssl_certificate_key /etc/nginx/certs/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_timeout 1d;
+    ssl_session_cache shared:SSL:10m;
+
+    server_tokens off;
+    client_max_body_size 64M;
+
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header X-Frame-Options SAMEORIGIN always;
+
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 120s;
+    proxy_next_upstream error timeout http_502 http_503 http_504;
+    proxy_next_upstream_tries 3;
+
+    location = {{ cloud1_pma_path | regex_replace('/$', '') }} {
+        return 301 {{ cloud1_pma_path }};
+    }
+
+    # ^~ keeps the other locations from matching phpMyAdmin's files.
+    location ^~ {{ cloud1_pma_path }} {
+        proxy_pass http://phpmyadmin:80/;
+        proxy_set_header X-Forwarded-Prefix {{ cloud1_pma_path | regex_replace('/$', '') }};
+        proxy_redirect off;
+    }
+{% for n in range(1, cloud1_web_nodes + 1) %}
+
+    location /_node/web-{{ n }}/ {
+        proxy_pass http://web-{{ n }}:80/;
+    }
+{% endfor %}
+
+    location / {
+        proxy_pass http://cloud1_web;
+    }
+}

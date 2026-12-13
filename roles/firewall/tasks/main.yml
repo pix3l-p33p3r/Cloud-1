@@ -3,38 +3,71 @@
 # Only nginx publishes 80/443; this role also filters DOCKER-USER.
 # Allow SSH before default-deny: some images already have UFW enabled.
 
-- name: Allow SSH
+- name: Allow HTTP and HTTPS
   community.general.ufw:
     rule: allow
     port: "{{ item }}"
     proto: tcp
-  loop: "{{ [22, (ansible_port | default(22) | int)] | unique }}"
+  loop:
+    - 80
+    - 443
 
-- name: Allow HTTP
+- name: Allow SSH from anywhere when no CIDR allowlist is set
   community.general.ufw:
     rule: allow
-    port: "80"
+    port: "{{ item }}"
     proto: tcp
+  loop: "{{ [22, ansible_port | default(22) | int] | unique }}"
+  when: cloud1_ssh_allowed_cidrs | default([]) | length == 0
 
-- name: Allow HTTPS
+- name: Allow SSH only from configured CIDRs
   community.general.ufw:
     rule: allow
-    port: "443"
+    from_ip: "{{ item.1 }}"
+    port: "{{ item.0 }}"
     proto: tcp
+  loop: "{{ ([22, ansible_port | default(22) | int] | unique) | product(cloud1_ssh_allowed_cidrs) | list }}"
+  when: cloud1_ssh_allowed_cidrs | default([]) | length > 0
 
-- name: Set UFW default incoming policy to deny
-  community.general.ufw:
-    direction: incoming
-    default: deny
+- name: Drop SSH allows whose source is no longer in the CIDR allowlist
+  when: cloud1_ssh_allowed_cidrs | default([]) | length > 0
+  ansible.builtin.shell: |
+    set -euo pipefail
+    python3 - <<'PY'
+    import re, subprocess
+    allowed = set({{ cloud1_ssh_allowed_cidrs | to_json }})
+    ports = set({{ [22, ansible_port | default(22) | int] | unique | to_json }})
+    status = subprocess.check_output(["ufw", "status", "numbered"], text=True)
+    stale = []
+    # UFW prints IPv6 rules as "22/tcp (v6)" before ALLOW IN, and "Anywhere (v6)"
+    # as the source. Python 3.8 (Ubuntu 20.04) has no str.removesuffix.
+    rule = re.compile(r"\[\s*(\d+)\]\s+(\d+)/tcp(?:\s+\(v6\))?\s+ALLOW IN\s+(.+)$")
+    v6_suffix = " (v6)"
+    for line in status.splitlines():
+        match = rule.match(line.strip())
+        if not match:
+            continue
+        number, port, source = int(match.group(1)), int(match.group(2)), match.group(3).strip()
+        if port not in ports:
+            continue
+        if source.endswith(v6_suffix):
+            source = source[: -len(v6_suffix)]
+        if source not in allowed:
+            stale.append(number)
+    for number in sorted(stale, reverse=True):
+        subprocess.check_call(["ufw", "--force", "delete", str(number)])
+    print(len(stale))
+    PY
+  args:
+    executable: /bin/bash
+  register: cloud1_ssh_stale
+  changed_when: cloud1_ssh_stale.stdout | trim != "0"
 
-- name: Set UFW default outgoing policy to allow
-  community.general.ufw:
-    direction: outgoing
-    default: allow
-
-- name: Enable UFW
+- name: Enable UFW with default-deny incoming
   community.general.ufw:
     state: enabled
+    direction: incoming
+    default: deny
 
 - name: Install DOCKER-USER filter script
   ansible.builtin.template:
@@ -43,14 +76,6 @@
     owner: root
     group: root
     mode: "0755"
-
-- name: Install DOCKER-USER filter systemd unit
-  ansible.builtin.copy:
-    src: cloud1-docker-filter.service
-    dest: /etc/systemd/system/cloud1-docker-filter.service
-    owner: root
-    group: root
-    mode: "0644"
 
 - name: Ensure docker.service drop-in directory exists
   ansible.builtin.file:
@@ -72,9 +97,6 @@
   ansible.builtin.systemd:
     daemon_reload: true
 
-- name: Enable and apply the DOCKER-USER filter after Docker
-  ansible.builtin.systemd:
-    name: cloud1-docker-filter
-    enabled: true
-    state: started
-    daemon_reload: true
+- name: Apply the DOCKER-USER filter now
+  ansible.builtin.command: /usr/local/sbin/cloud1-docker-filter
+  changed_when: false

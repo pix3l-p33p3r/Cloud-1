@@ -1,21 +1,58 @@
 ---
-# Non-secret defaults. Passwords live only in Ansible Vault (vault.yml).
+# Non-secret defaults. Credentials live only in .env at the repo root.
+
+# Parse .env (KEY=value, optional quotes) into a dictionary.
+# Lines are trimmed first, so trailing spaces and Windows line endings do not end up in a password.
+cloud1_env: >-
+  {{ dict(lookup('ansible.builtin.file', playbook_dir ~ '/.env').splitlines()
+          | map('trim')
+          | select('match', '[A-Z][A-Z0-9_]*=')
+          | map('regex_replace', '^([A-Z0-9_]+)=([\x22\x27])(.*)\2$', '\1=\3')
+          | map('split', '=', 1)) }}
+cloud1_mysql_root_password: "{{ cloud1_env.MYSQL_ROOT_PASSWORD }}"
+cloud1_mysql_database: "{{ cloud1_env.MYSQL_DATABASE }}"
+cloud1_mysql_user: "{{ cloud1_env.MYSQL_USER }}"
+cloud1_mysql_password: "{{ cloud1_env.MYSQL_PASSWORD }}"
+cloud1_wp_admin_user: "{{ cloud1_env.WP_ADMIN_USER }}"
+cloud1_wp_admin_password: "{{ cloud1_env.WP_ADMIN_PASSWORD }}"
+cloud1_wp_admin_email: "{{ cloud1_env.WP_ADMIN_EMAIL }}"
+cloud1_wp_user: "{{ cloud1_env.WP_USER }}"
+cloud1_wp_user_password: "{{ cloud1_env.WP_USER_PASSWORD }}"
+cloud1_wp_user_email: "{{ cloud1_env.WP_USER_EMAIL }}"
+cloud1_letsencrypt_email: "{{ cloud1_env.LETSENCRYPT_EMAIL | default('', true) or cloud1_wp_admin_email }}"
+
+cloud1_alert_email: "{{ cloud1_env.ALERT_EMAIL | default('', true) }}"
+cloud1_smtp_host: "{{ cloud1_env.SMTP_HOST | default('', true) }}"
+cloud1_smtp_port: "{{ cloud1_env.SMTP_PORT | default('587', true) }}"
+cloud1_smtp_user: "{{ cloud1_env.SMTP_USER | default('', true) }}"
+cloud1_smtp_password: "{{ cloud1_env.SMTP_PASSWORD | default('', true) }}"
+
+# Web nodes behind the load balancer: separate nginx + php-fpm containers that share one
+# database and one WordPress folder. The correction asks for at least two. make scale N=3
+# changes it.
+cloud1_web_nodes: 2
+
+# Host ports of the load balancer. Change them only for a local test next to another web server.
+cloud1_http_port: 80
+cloud1_https_port: 443
 
 cloud1_app_dir: /srv/cloud-1/app
 cloud1_data_dir: /srv/cloud-1/data
+cloud1_backup_dir: /srv/cloud-1/backups
 
 # Leave empty to use the inventory ansible_host (IP) in URLs and the TLS CN.
 # Set to a DuckDNS (or other) hostname when you have a domain pointing at the VM.
 cloud1_domain: ""
-
-# Optional extra hostname that serves phpMyAdmin at / (path /phpmyadmin/ always works).
-cloud1_pma_hostname: ""
 
 # selfsigned (default, works without a domain) or letsencrypt (requires cloud1_domain).
 cloud1_tls_mode: selfsigned
 
 cloud1_wp_title: Cloud-1
 cloud1_pma_path: /phpmyadmin/
+
+# Optional list of IPv4/IPv6 CIDRs allowed to reach SSH (for example
+# ["203.0.113.10/32"]). Empty allows SSH from anywhere.
+cloud1_ssh_allowed_cidrs: []
 
 docker_arch_map:
   x86_64: amd64

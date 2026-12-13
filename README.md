@@ -1,132 +1,237 @@
 # Cloud-1
 
-Ansible deploy of an Inception-equivalent WordPress stack on Ubuntu. Subject v7.1. Official images, original Compose. Does not provision cloud VMs.
+Ansible deploys a WordPress site (nginx, php-fpm, MariaDB, phpMyAdmin) on Ubuntu 20.04. One service per container. The site comes back after a reboot, and the posts, accounts and uploads stay on disk.
 
-## Build
+```
+Internet -- 80/443 --> lb (nginx, TLS)
+                         |-- random --> web-1 (nginx) --> web-1-wp (php-fpm) --+
+                         |-- random --> web-2 (nginx) --> web-2-wp (php-fpm) --+--> MariaDB
+                         +-- /phpmyadmin/ --> phpMyAdmin ------------------------+
+Every web container and phpMyAdmin share one WordPress directory and one database.
+Only lb publishes ports. The database network has no route to the internet.
+```
 
-Control node:
+## Deploy
+
+On your machine (the server only needs Ubuntu 20.04, SSH and Python):
 
 ```sh
-make galaxy
-cp inventory/hosts.example.ini inventory/hosts.ini
-# set both ansible_host values to real VMs
-make secrets
-make encrypt
-make ping
+make env
+```
+
+Edit `inventory/hosts.ini` (it is gitignored). One line per server. The playbook runs them in parallel (`forks = 10`).
+
+```
+[cloud1]
+cloud1-1 ansible_host=<IP> ansible_user=root
+```
+
+```sh
 make deploy
 ```
 
-Same thing without Make: `ansible-galaxy collection install -r requirements.yml -p ./collections`, then `ansible-playbook -i inventory/hosts.ini playbook.yml --ask-vault-pass`.
+`make deploy` prints the logins. They also sit in `~/.config/cloud-1/credentials.txt` (mode 600). Show them again with `make creds`.
 
-Target: Ubuntu 20.04-like (22.04-like works), SSH + Python only. Evaluators usually SSH as root.
+Open `https://<IP>/`. The certificate is self-signed (the browser warning is expected). WordPress is `/`, phpMyAdmin is `/phpmyadmin/`.
 
-## Subject example
+Passwords live only in the gitignored `.env`, linked from `~/.config/cloud-1/` so a fresh clone does not lose them. Nothing in git is a live password.
 
-After deploy:
-
+```sh
+git check-ignore -v .env inventory/hosts.ini
+./scripts/secrets-check.sh
 ```
-https://<IP>/              WordPress
-https://<IP>/phpmyadmin/   phpMyAdmin
-https://<IP>/wp-admin/     WP admin (not the user "admin")
-http://<IP>/               301 to HTTPS
+
+`.env.example` is a template. On a public address the playbook rejects empty passwords, passwords shorter than 8 characters, a password equal to the login, and any WordPress user whose name contains `admin`.
+
+Changing a password in `.env` after the first deploy does not change the password already stored in MariaDB.
+
+## Defense, in the order of the scale
+
+Replace `<IP>` with the server. Logins come from `make creds`.
+
+### 1. Front
+
+Open `https://<IP>/`, click through the pages, refresh.
+
+The footer says `Served by web-N (<IP>)`. The node name changes. The IP stays the same, because both nodes are on this server. Each node alone: `https://<IP>/_node/web-1/` and `https://<IP>/_node/web-2/`.
+
+### 2. Two servers, random, database separate
+
+```sh
+for i in $(seq 20); do curl -ksI https://<IP>/ | grep -i x-served-by; done
+docker ps --format '{{.Names}} {{.Ports}}'
+```
+
+You should see both `web-1` and `web-2`. `cloud1-mariadb` has no published port. `make demo` checks the same thing.
+
+Say this: the school gives one machine. The two "servers" the scale asks for are two web containers behind the load balancer. A second line in the inventory deploys a whole extra copy, in parallel, on another machine.
+
+### 3. CDN
+
+View source. The stylesheet is:
+
+```html
+<link rel='stylesheet' id='cloud1-cdn-normalize-css' href='https://cdn.jsdelivr.net/npm/normalize.css@8.0.1/normalize.css' />
+```
+
+A CDN serves that file from a cache close to the visitor, so this server does not.
+
+### 4. Sessions
+
+Log in at `https://<IP>/wp-admin/` and refresh about ten times. The footer node changes. You stay logged in.
+
+Why: every node uses the same `wp-config.php` (same salts) and the same database. The cookie is valid on all of them.
+
+### 5. Synchronization
+
+In wp-admin, create a post, upload an image, publish. Refresh until the other node serves the page. The text and the image are both there.
+
+Why: one shared folder (`/srv/cloud-1/data/wordpress`) and one database.
+
+### 6. Diagram
+
+Use the diagram at the top. Only `lb` is on the internet. web, phpMyAdmin and MariaDB are not. MariaDB is on an internal Docker network.
+
+### 7. Scalability
+
+```sh
+make deploy N=4
+make deploy N=2
+```
+
+`N=4` starts `web-3` and `web-4` and rewrites the load balancer. `N=2` removes them. The site stays up. Open `/_node/web-3/` while four nodes are running, then show it gone after `N=2`.
+
+This is on demand. It does not watch traffic, and it does not create virtual machines in the provider console. A real autoscaler would be more machines, which costs money. This project is meant to stay inside the free credit.
+
+### 8. High availability
+
+```sh
+docker kill cloud1-web-1
+curl -ksI -o /dev/null -w '%{http_code}\n' https://<IP>/
+```
+
+The site still answers from `web-2`. Docker does not restart a container you killed. Within about a minute `cloud1-health.timer` starts it again. To show it immediately:
+
+```sh
+/usr/local/sbin/cloud1-health
+docker ps --filter name=cloud1-web-1
+```
+
+Kill both web containers. The next health run starts both. The timer is `OnBootSec=2min` and then every minute.
+
+```sh
+journalctl -u cloud1-health --no-pager -n 20
+```
+
+That journal line is the notification. An e-mail is sent only when `ALERT_EMAIL` and `SMTP_*` are set in `.env` before deploy. The SMTP connection checks the server certificate.
+
+### 9. Database failure
+
+```sh
+docker stop cloud1-mariadb
+```
+
+The site errors. The files are still in `/srv/cloud-1/data/mariadb`.
+
+```sh
+docker start cloud1-mariadb
+```
+
+The site comes back with the same posts. A crash is the same path: `restart: always` starts MariaDB, and the volume is still there.
+
+If the disk itself is lost, the nightly dump (03:15, seven kept) is the copy:
+
+```sh
+systemctl list-timers cloud1-backup.timer
+make backup
+make restore FILE=~/.config/cloud-1/backups/<dump>.sql.gz
+```
+
+That is a manual restore, and you lose at most a day.
+
+### 10. Security
+
+```sh
+ufw status verbose
+ss -tlnp
+nmap -Pn <IP>
+```
+
+You want 22, 80 and 443 only. 3306 and 9000 must not appear. HTTP redirects to HTTPS. TLS is 1.2 and 1.3.
+
+Before this question, restrict SSH to the evaluator's address and deploy again:
+
+```yaml
+# group_vars/all/vars.yml
+cloud1_ssh_allowed_cidrs:
+  - "<their-ipv4>/32"
 ```
 
 ```sh
-ssh root@<IP> 'bash -s' < scripts/eval-check.sh
+make deploy
+ufw status
 ```
 
-That check: no `:3306`, four containers, WordPress is not `install.php`, `/phpmyadmin/` and `/phpmyadmin/index.php` return 200.
+`Anywhere` on port 22 should be gone. Docker's own firewall bypasses UFW, so `roles/firewall` rebuilds the `DOCKER-USER` chain: established traffic, then ports 80 and 443, then drop the rest from the public interface. A failure of that script cannot stop Docker (`ExecStartPost=-`).
 
-## Options
+The database accepts connections only from the web php-fpm containers and phpMyAdmin, on the internal `data` network.
 
-| Make target | Action |
-| --- | --- |
-| `make galaxy` | install collections |
-| `make inventory` | copy example inventory |
-| `make secrets` | generate `vault.yml` |
-| `make encrypt` | ansible-vault encrypt |
-| `make ping` | connectivity |
-| `make deploy` | playbook `--ask-vault-pass` |
-| `make syntax` | `--syntax-check` |
-| `make secrets-check` | fail if tracked files look like secrets |
+Dotfiles (`/.env`, `/.git`) are denied on each web node, in a location that is checked before PHP.
 
-TLS: self-signed by default. Domain + `cloud1_tls_mode: letsencrypt` for Let's Encrypt. Two hosts in the example inventory; `forks = 10`.
+### 11. Cost
 
-## Tests
+One small server. No managed load balancer, no extra machine, no domain purchase. Under 3 GB of RAM the playbook adds a 2 GB swap file. Delete the server when the defense is over.
+
+### Reboot
 
 ```sh
-make syntax
-make secrets-check
-ssh root@<IP> 'bash -s' < scripts/eval-check.sh
+reboot
 ```
 
-There is no unit-test suite. The proof is a fresh VM, a second playbook run, and a reboot.
+Wait for SSH. `make check` should pass. Log in: the post and the image are still there.
 
-## What this is
+`systemctl is-enabled docker` is `enabled`. Every service in the compose file has `restart: always`. Data is under `/srv/cloud-1/data`, not inside the container filesystem.
 
-Subject v7.1: automate Inception-equivalent WordPress with Ansible. One process per container, Compose required, persist across reboot, only 22/80/443 from the internet, URL routing, no hardcoded secrets, no Inception image dump.
+## Subject checklist
 
-This repo does **not** run Terraform and does **not** create Scaleway/AWS/GCP boxes. You already have `ssh root@X.X.X.X`.
-
-## Pipeline
-
-playbook → common / docker / firewall / app → Compose up → wp-cli → verify
-
-```mermaid
-flowchart LR
-  Internet -->|"22 / 80 / 443"| UFW
-  UFW --> nginx
-  nginx -->|"/"| wordpress
-  nginx -->|"/phpmyadmin/"| phpmyadmin
-  wordpress --> mariadb
-  phpmyadmin --> mariadb
-```
-
-| Container | Image | Host ports |
-| --- | --- | --- |
-| cloud1-nginx | nginx:1.27-alpine | 80, 443 |
-| cloud1-wordpress | wordpress:6.6-php8.2-fpm | none |
-| cloud1-phpmyadmin | phpmyadmin:5.2-apache | none |
-| cloud1-mariadb | mariadb:10.11 | none |
-
-| Role | Job |
+| Requirement | Where |
 | --- | --- |
-| `roles/common` | apt |
-| `roles/docker` | Engine + Compose plugin, enabled at boot |
-| `roles/firewall` | UFW 22/80/443 + DOCKER-USER |
-| `roles/app` | compose, nginx `^~ /phpmyadmin/`, TLS, wp-cli, verify |
+| Automated, Ubuntu 20.04 with SSH and Python only | `make deploy`, `playbook.yml` |
+| Several servers in parallel | one inventory line each, `forks = 10` |
+| Restart after reboot, data kept | `restart: always`, volumes under `/srv/cloud-1/data` |
+| One process per container, official images | `docker ps`, compose file |
+| Database not reachable from the internet | no published port, internal network, `make check` fails otherwise |
+| WordPress, phpMyAdmin and MariaDB work together | `/` and `/phpmyadmin/` |
+| `docker-compose.yml` in the repository | repo root, generated from `roles/app/templates/docker-compose.yml.j2` |
+| TLS when possible | self-signed, or Let's Encrypt when `cloud1_domain` is set and `cloud1_tls_mode: letsencrypt` |
+| URL chooses the site | `/` WordPress, `/phpmyadmin/` phpMyAdmin |
 
-MariaDB/PMA are on the Compose `private` network only. Docker's `DOCKER` chain bypasses UFW, so 3306 is never published and `DOCKER-USER` is re-armed after Docker restarts.
+There is no bonus in subject v7.1.
 
-## Layout
+Let's Encrypt: set `cloud1_domain` to a name that points at the server (DuckDNS is free) and `cloud1_tls_mode: letsencrypt` in `group_vars/all/vars.yml`, then `make deploy`. A deploy hook copies the renewed certificate and reloads nginx.
+
+## Commands
 
 ```
-ansible.cfg playbook.yml requirements.yml Makefile
-inventory/hosts.example.ini
-group_vars/all/vars.yml
-group_vars/all/vault.yml.example
-roles/{common,docker,firewall,app}/
-app/docker-compose.yml
-scripts/eval-check.sh
-scripts/secrets-check.sh
-Cloud-1.subject.pdf
+make env       random logins into .env
+make deploy    install, then print logins (N=4 for four web nodes)
+make creds     print logins again
+make check     checks on the server
+make demo      balancing, session, upload, ports
+make backup    database dump
+make restore FILE=<dump>
+make local     Ubuntu 20.04 VirtualBox VM, then the same playbook
+make down      delete that VM
 ```
 
-`inventory/hosts.ini` and `vault.yml` are gitignored.
+## Files
 
-## What works / what does not
-
-Works: official images, vault, two-host inventory, unpublished DB, UFW + DOCKER-USER, self-signed TLS, optional LE, wp-cli admin + author, `home`/`siteurl` refresh, `/phpmyadmin/index.php` via `^~`.
-
-Does not: provision VMs, reuse Inception Dockerfiles, commit live IPs or `.env`.
-
-Public-repo traps that fail a defense: Inception `nginx:42` tags, PMA on 8080, published 3306, `location /phpmyadmin/` without `^~` (WP regex steals `index.php`).
-
-## Defense notes
-
-- SSH as root with login/email as the root name if that is the campus rule.
-- `ss -tlnp`: sshd + nginx 80/443, no 3306.
-- Create a post, reboot, post still there.
-- Second playbook run must not break the stack.
-- `make secrets-check` on tracked files.
-- You pay for leftover VMs.
+```
+playbook.yml                          common, docker, firewall, app
+roles/app/templates/docker-compose.yml.j2
+roles/app/templates/nginx-lb.conf.j2
+roles/app/templates/nginx-node.conf.j2
+roles/app/files/cloud1-node.php       footer and CDN stylesheet
+docker-compose.yml                    same template, two nodes, for reading
+inventory/hosts.example.ini           copy is created as hosts.ini; do not commit real IPs
+```

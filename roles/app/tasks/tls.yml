@@ -1,8 +1,23 @@
 ---
 - name: Build subjectAltName for the self-signed certificate
   ansible.builtin.set_fact:
-    cloud1_cert_san: "{{ ('IP:' + cloud1_public_host) if cloud1_public_host is match('^[0-9.]+$') else ('DNS:' + cloud1_public_host + ',IP:' + cloud1_tls_ip) }}"
+    cloud1_cert_san: >-
+      {{ ('IP:' + cloud1_public_host) if cloud1_public_host is match('^[0-9.]+$')
+         else ('DNS:' + cloud1_public_host + ',IP:' + cloud1_tls_ip) }}
 
+- name: Check the certificate that is installed
+  ansible.builtin.stat:
+    path: "{{ cloud1_data_dir }}/certs/fullchain.pem"
+  register: cloud1_cert_file
+
+- name: Read which name the self-signed certificate was made for
+  ansible.builtin.slurp:
+    src: "{{ cloud1_data_dir }}/certs/self-signed.san"
+  register: cloud1_cert_marker
+  failed_when: false
+
+# A certificate for the old IP or domain would give browsers a name mismatch, so a self-signed
+# one is made again when the name changes. A Let's Encrypt certificate is never replaced.
 - name: Generate a self-signed TLS certificate
   ansible.builtin.command:
     argv:
@@ -22,7 +37,19 @@
       - "/CN={{ cloud1_public_host }}"
       - -addext
       - "subjectAltName={{ cloud1_cert_san }}"
-    creates: "{{ cloud1_data_dir }}/certs/fullchain.pem"
+  when: >-
+    not cloud1_cert_file.stat.exists
+    or (cloud1_tls_mode == 'selfsigned'
+        and (cloud1_cert_marker.content | default('') | b64decode | trim) != cloud1_cert_san)
+  register: cloud1_cert_made
+  changed_when: true
+
+- name: Remember which name the self-signed certificate is for
+  ansible.builtin.copy:
+    dest: "{{ cloud1_data_dir }}/certs/self-signed.san"
+    content: "{{ cloud1_cert_san }}\n"
+    mode: "0644"
+  when: cloud1_cert_made is changed
 
 - name: Restrict permissions on the TLS private key
   ansible.builtin.file:

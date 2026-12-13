@@ -20,11 +20,12 @@
       - "':3306' not in ss_tlnp.stdout"
     fail_msg: >-
       Port 3306 is listening on the host. Docker published ports bypass UFW.
-      Only nginx may publish 80/443. ss -tlnp output:
+      Only the load balancer may publish 80/443. ss -tlnp output:
       {{ ss_tlnp.stdout }}
 
 - name: Site containers must be running
   ansible.builtin.assert:
+    quiet: true
     that:
       - item.State == "running"
     fail_msg: "Container for service {{ item.Service }} is {{ item.State }}"
@@ -33,13 +34,22 @@
     label: "{{ item.Service | default(item.Name) }}"
   when: item.Service | default('') != "wpcli"
 
-- name: Only nginx may publish host ports
+- name: Only the load balancer may publish host ports
+  vars:
+    published_ports: "{{ (item.Publishers | default([])) | selectattr('PublishedPort', 'gt', 0) | list }}"
+    ports_text: "{{ item.Ports | default('') | string }}"
   ansible.builtin.assert:
+    quiet: true
     that:
-      - item.Service == "nginx" or ('0.0.0.0:' not in (item.Ports | default('') | string))
+      - item.Service == "lb" or (
+          published_ports | length == 0
+          and '0.0.0.0:' not in ports_text
+          and ':::' not in ports_text
+          and '[::]:' not in ports_text
+        )
     fail_msg: >-
-      Service {{ item.Service }} published host ports {{ item.Ports | default(item.Publishers) }}.
-      Only nginx may bind 80/443.
+      Service {{ item.Service }} published host ports {{ item.Publishers | default(item.Ports) }}.
+      Only the load balancer (lb) may bind 80/443.
   loop: "{{ compose_up.containers }}"
   loop_control:
     label: "{{ item.Service | default(item.Name) }}"
@@ -79,7 +89,7 @@
       Host: "{{ cloud1_public_host }}"
   register: pma_index
 
-- name: phpMyAdmin index.php must be phpMyAdmin, not a WordPress 404
+- name: Confirm the phpMyAdmin page is phpMyAdmin, not a WordPress 404
   ansible.builtin.assert:
     that:
       - "'phpMyAdmin' in pma_index.content"
@@ -88,3 +98,59 @@
       /phpmyadmin/index.php did not return a phpMyAdmin page. A 200 on
       /phpmyadmin/ alone is not enough — regex location ~ \.php$ may be
       stealing the login. Need location ^~ /phpmyadmin/.
+
+# --- the correction's checks, made on every deploy ---------------------------------------
+
+- name: Each web node answers on its own and says who it is
+  ansible.builtin.uri:
+    url: "https://127.0.0.1/_node/web-{{ item }}/"
+    validate_certs: false
+    status_code: [200, 301, 302]
+    follow_redirects: none
+    headers:
+      Host: "{{ cloud1_public_host }}"
+    return_content: false
+  register: node_answers
+  loop: "{{ range(1, cloud1_web_nodes + 1) | list }}"
+  retries: 10
+  delay: 3
+  until: node_answers.status | default(0) in [200, 301, 302]
+
+- name: Each node must report its own name in X-Served-By
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - item.x_served_by | default('') == 'web-' ~ item.item
+    fail_msg: "web-{{ item.item }} answered with X-Served-By={{ item.x_served_by | default('missing') }}"
+  loop: "{{ node_answers.results }}"
+  loop_control:
+    label: "web-{{ item.item }}"
+
+- name: Send visitors through the load balancer 40 times
+  ansible.builtin.uri:
+    url: https://127.0.0.1/
+    validate_certs: false
+    status_code: [200, 301, 302]
+    follow_redirects: none
+    headers:
+      Host: "{{ cloud1_public_host }}"
+  register: lb_hits
+  loop: "{{ range(0, 40) | list }}"
+  loop_control:
+    label: "request {{ item }}"
+
+- name: Every web node must have received some of the requests
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - lb_hits.results | map(attribute='x_served_by') | unique | length == cloud1_web_nodes
+    fail_msg: >-
+      The load balancer did not spread 40 requests over {{ cloud1_web_nodes }} nodes:
+      {{ lb_hits.results | map(attribute='x_served_by') | list | unique }}
+
+- name: The database must not be reachable from the host
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 3306
+    state: stopped
+    timeout: 3

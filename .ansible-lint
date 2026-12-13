@@ -1,0 +1,10 @@
+---
+profile: basic
+exclude_paths:
+  - .venv/
+  - collections/
+skip_list:
+  # cloud1_* is shared by every role on purpose. A per-role prefix would split one deployment.
+  - var-naming[no-role-prefix]
+  # The certificate marker is written immediately after openssl, in order, not as a service restart.
+  - no-handler

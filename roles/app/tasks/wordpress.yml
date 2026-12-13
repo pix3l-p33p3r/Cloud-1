@@ -4,26 +4,8 @@
     path: "{{ cloud1_data_dir }}/wordpress/wp-config.php"
     timeout: 180
 
-- name: Check whether WordPress is already installed
-  community.docker.docker_compose_v2_run:
-    project_src: "{{ cloud1_app_dir }}"
-    project_name: cloud1
-    service: wpcli
-    argv:
-      - wp
-      - core
-      - is-installed
-    cleanup: true
-    tty: false
-    interactive: false
-  register: wp_installed
-  failed_when: wp_installed.rc is not defined or wp_installed.rc not in [0, 1]
-  changed_when: false
-  retries: 20
-  delay: 5
-  until: wp_installed.rc is defined and wp_installed.rc in [0, 1]
-
-- name: Install WordPress core
+# One wpcli container does every step: each extra run costs a container start.
+- name: Install WordPress, ensure the author user, set the public URL
   community.docker.docker_compose_v2_run:
     project_src: "{{ cloud1_app_dir }}"
     project_name: cloud1
@@ -31,57 +13,40 @@
     argv:
       - /bin/sh
       - -c
-      - wp core install --url="$CLOUD1_URL" --title="$CLOUD1_TITLE" --admin_user="$WP_ADMIN_USER" --admin_password="$WP_ADMIN_PASSWORD" --admin_email="$WP_ADMIN_EMAIL" --skip-email
+      - |
+        set -e
+        wp core is-installed || wp core install --url="$CLOUD1_URL" --title="$CLOUD1_TITLE" \
+          --admin_user="$WP_ADMIN_USER" --admin_password="$WP_ADMIN_PASSWORD" \
+          --admin_email="$WP_ADMIN_EMAIL" --skip-email
+        wp user get "$WP_USER" >/dev/null 2>&1 || wp user create "$WP_USER" "$WP_USER_EMAIL" \
+          --role=author --user_pass="$WP_USER_PASSWORD"
+        wp option update home "$CLOUD1_URL"
+        wp option update siteurl "$CLOUD1_URL"
     env:
       CLOUD1_URL: "{{ cloud1_public_url | string }}"
       CLOUD1_TITLE: "{{ cloud1_wp_title | string }}"
-      WP_ADMIN_USER: "{{ vault_wp_admin_user | string }}"
-      WP_ADMIN_PASSWORD: "{{ vault_wp_admin_password | string }}"
-      WP_ADMIN_EMAIL: "{{ vault_wp_admin_email | string }}"
-    cleanup: true
-    tty: false
-    interactive: false
-  when: wp_installed.rc != 0
-  no_log: true
-  register: wp_core_install
-  failed_when: wp_core_install.rc | default(1) != 0
-  changed_when: wp_core_install.rc | default(1) == 0
-
-- name: Ensure the WordPress author user exists
-  community.docker.docker_compose_v2_run:
-    project_src: "{{ cloud1_app_dir }}"
-    project_name: cloud1
-    service: wpcli
-    argv:
-      - /bin/sh
-      - -c
-      - wp user get "$WP_USER" >/dev/null 2>&1 || wp user create "$WP_USER" "$WP_USER_EMAIL" --role=author --user_pass="$WP_USER_PASSWORD"
-    env:
-      WP_USER: "{{ vault_wp_user | string }}"
-      WP_USER_EMAIL: "{{ vault_wp_user_email | string }}"
-      WP_USER_PASSWORD: "{{ vault_wp_user_password | string }}"
+      WP_ADMIN_USER: "{{ cloud1_wp_admin_user | string }}"
+      WP_ADMIN_PASSWORD: "{{ cloud1_wp_admin_password | string }}"
+      WP_ADMIN_EMAIL: "{{ cloud1_wp_admin_email | string }}"
+      WP_USER: "{{ cloud1_wp_user | string }}"
+      WP_USER_EMAIL: "{{ cloud1_wp_user_email | string }}"
+      WP_USER_PASSWORD: "{{ cloud1_wp_user_password | string }}"
     cleanup: true
     tty: false
     interactive: false
   no_log: true
-  register: wp_author
-  failed_when: wp_author.rc | default(1) != 0
-  changed_when: wp_author.rc | default(1) == 0 and (wp_author.stdout | default('')) is search('Success')
+  register: wp_setup
+  retries: 20
+  delay: 5
+  until: wp_setup.rc is defined and wp_setup.rc == 0
+  failed_when: false
+  changed_when: >-
+    (wp_setup.stdout | default('')) is search("WordPress installed|Created user|Updated '")
 
-- name: Point WordPress home and siteurl at the public URL
-  community.docker.docker_compose_v2_run:
-    project_src: "{{ cloud1_app_dir }}"
-    project_name: cloud1
-    service: wpcli
-    argv:
-      - /bin/sh
-      - -c
-      - wp option update home "$CLOUD1_URL" && wp option update siteurl "$CLOUD1_URL"
-    env:
-      CLOUD1_URL: "{{ cloud1_public_url | string }}"
-    cleanup: true
-    tty: false
-    interactive: false
-  register: wp_urls
-  failed_when: wp_urls.rc | default(1) != 0
-  changed_when: false
+# no_log hides the task above, so report its error text here.
+- name: WordPress setup must succeed
+  ansible.builtin.assert:
+    that:
+      - wp_setup.rc | default(1) == 0
+    fail_msg: "wp-cli failed: {{ wp_setup.stderr | default(wp_setup.msg | default('no output')) }}"
+    quiet: true

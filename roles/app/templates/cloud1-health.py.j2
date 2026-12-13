@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Cloud-1 health check, run every minute by cloud1-health.timer.
+
+- starts any container of the stack that is stopped (a stopped node is replaced at once)
+- reloads the load balancer when it did, so it finds the node's new address
+- checks that the site answers over HTTPS
+- on a change (ok -> problem, problem -> ok) writes to the journal and, when ALERT_EMAIL and
+  SMTP_HOST are set in /etc/cloud1/health.env, sends an e-mail to the administrator
+"""
+import smtplib
+import ssl
+import subprocess
+import sys
+import urllib.request
+from email.message import EmailMessage
+
+NODES = {{ cloud1_web_nodes }}
+HOST = "{{ cloud1_public_host }}"
+STATE = "/run/cloud1-health.state"
+CONTAINERS = (["cloud1-lb", "cloud1-mariadb", "cloud1-phpmyadmin"]
+              + [f"cloud1-web-{n}" for n in range(1, NODES + 1)]
+              + [f"cloud1-web-{n}-wp" for n in range(1, NODES + 1)])
+
+
+def docker(*args):
+    return subprocess.run(["docker", *args], capture_output=True, text=True)
+
+
+def read_env():
+    values = {}
+    try:
+        with open("/etc/cloud1/health.env") as handle:
+            for line in handle:
+                key, _, value = line.strip().partition("=")
+                values[key] = value
+    except FileNotFoundError:
+        pass
+    return values
+
+
+def problems():
+    found, restarted = [], False
+    for name in CONTAINERS:
+        done = docker("inspect", "-f", "{% raw %}{{.State.Running}} {{.State.Status}}{% endraw %}", name)
+        running = done.returncode == 0 and done.stdout.split()[0] == "true"
+        if not running:
+            found.append(f"{name} was not running")
+            if docker("start", name).returncode == 0:
+                found[-1] += " (started again)"
+                restarted = True
+    if restarted:
+        docker("exec", "cloud1-lb", "nginx", "-s", "reload")
+    try:
+        context = ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        request = urllib.request.Request("https://127.0.0.1/", headers={"Host": HOST})
+        with urllib.request.urlopen(request, timeout=10, context=context):
+            pass
+    except Exception as error:  # a 5xx or a refused connection both mean "down"
+        found.append(f"the site does not answer over HTTPS: {error}")
+    return found
+
+
+def notify(subject, body, env):
+    print(f"cloud1-health: {subject}: {body}", flush=True)
+    if not (env.get("ALERT_EMAIL") and env.get("SMTP_HOST")):
+        return
+    message = EmailMessage()
+    message["Subject"] = f"[Cloud-1 {HOST}] {subject}"
+    message["From"] = env.get("SMTP_USER") or env["ALERT_EMAIL"]
+    message["To"] = env["ALERT_EMAIL"]
+    message.set_content(body)
+    try:
+        with smtplib.SMTP(env["SMTP_HOST"], int(env.get("SMTP_PORT") or 587), timeout=15) as smtp:
+            # Verify the mail server certificate: Python 3.8/3.10 starttls() without a context does not.
+            smtp.starttls(context=ssl.create_default_context())
+            if env.get("SMTP_USER"):
+                smtp.login(env["SMTP_USER"], env.get("SMTP_PASSWORD", ""))
+            smtp.send_message(message)
+    except Exception as error:
+        print(f"cloud1-health: could not send the e-mail: {error}", file=sys.stderr, flush=True)
+
+
+def main():
+    env = read_env()
+    found = problems()
+    now = "problem" if found else "ok"
+    try:
+        before = open(STATE).read().strip()
+    except FileNotFoundError:
+        before = "ok"
+    if now != before:
+        if found:
+            notify("PROBLEM", "\n".join(found), env)
+        else:
+            notify("recovered", "all containers run and the site answers", env)
+    with open(STATE, "w") as handle:
+        handle.write(now)
+    sys.exit(1 if found else 0)
+
+
+main()
