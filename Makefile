@@ -14,7 +14,9 @@ endif
 
 HOST := $(shell sed -n 's/.*ansible_host=\([^ ]*\).*/\1/p' $(INV) 2>/dev/null | head -1)
 SSHUSER := $(or $(shell sed -n 's/.*ansible_user=\([^ ]*\).*/\1/p' $(INV) 2>/dev/null | head -1),root)
-SSH := ssh -o StrictHostKeyChecking=accept-new $(SSHUSER)@$(HOST)
+KEYFILE := $(shell sed -n 's/.*ansible_ssh_private_key_file=\([^ ]*\).*/\1/p' $(INV) 2>/dev/null | head -1)
+SSH := ssh -o StrictHostKeyChecking=accept-new $(if $(KEYFILE),-i $(KEYFILE) -o IdentitiesOnly=yes,) $(SSHUSER)@$(HOST)
+SCP := scp -q -o StrictHostKeyChecking=accept-new $(if $(KEYFILE),-i $(KEYFILE) -o IdentitiesOnly=yes,)
 
 .PHONY: help setup link env deploy creds check demo backup restore compose local down
 
@@ -65,13 +67,13 @@ demo: setup
 backup: setup
 	$(need_real_host)
 	@mkdir -p $(CONFIG_DIR)/backups
-	@f=$$($(SSH) /usr/local/sbin/cloud1-backup) && scp -q $(SSHUSER)@$(HOST):$$f $(CONFIG_DIR)/backups/ && echo "saved $(CONFIG_DIR)/backups/$$(basename $$f)"
+	@f=$$($(SSH) /usr/local/sbin/cloud1-backup) && $(SCP) $(SSHUSER)@$(HOST):$$f $(CONFIG_DIR)/backups/ && echo "saved $(CONFIG_DIR)/backups/$$(basename $$f)"
 
 restore: setup
 	$(need_real_host)
 	@test -n '$(FILE)' || { echo 'usage: make restore FILE=<a dump from make backup>'; exit 1; }
 	@remote=$$($(SSH) 'install -d -m 700 /srv/cloud-1/backups && mktemp --suffix=.sql.gz /srv/cloud-1/backups/restore-XXXXXX'); \
-	  scp -q '$(FILE)' $(SSHUSER)@$(HOST):"$$remote"; \
+	  $(SCP) '$(FILE)' $(SSHUSER)@$(HOST):"$$remote"; \
 	  $(SSH) "/usr/local/sbin/cloud1-restore '$$remote' && rm -f '$$remote'"
 
 # Developers only: rewrite docker-compose.yml (repo root) from the Ansible template.

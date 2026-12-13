@@ -12,7 +12,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IP="${1:-$(sed -n 's/.*ansible_host=\([^ ]*\).*/\1/p' "$ROOT/inventory/hosts.ini" | head -1)}"
 SSHUSER="$(sed -n 's/.*ansible_user=\([^ ]*\).*/\1/p' "$ROOT/inventory/hosts.ini" | head -1)"
 SSHUSER="${SSHUSER:-root}"
+KEYFILE="$(sed -n 's/.*ansible_ssh_private_key_file=\([^ ]*\).*/\1/p' "$ROOT/inventory/hosts.ini" | head -1)"
 [ -n "$IP" ] || { echo "No server IP in inventory/hosts.ini" >&2; exit 1; }
+SSH_OPTS=(-o StrictHostKeyChecking=accept-new -o BatchMode=yes)
+[ -n "$KEYFILE" ] && SSH_OPTS+=(-i "$KEYFILE" -o IdentitiesOnly=yes)
 
 env_val() { grep -E "^$1=" "$ROOT/.env" | head -1 | cut -d= -f2- | tr -d "'\"\r "; }
 USER_="$(env_val WP_ADMIN_USER)"; PASS="$(env_val WP_ADMIN_PASSWORD)"
@@ -26,12 +29,15 @@ src="/srv/cloud-1/data/certs/fullchain.pem"
 if [ -r "$src" ]; then
   cp "$src" "$CERT"
 else
-  ssh -o StrictHostKeyChecking=accept-new -o BatchMode=yes "${SSHUSER}@${IP}" "cat '$src'" >"$CERT"
+  # $src is expanded locally on purpose: it is a fixed absolute path.
+  # shellcheck disable=SC2029
+  ssh "${SSH_OPTS[@]}" "${SSHUSER}@${IP}" cat "$src" >"$CERT"
 fi
 [ -s "$CERT" ] || { echo "could not read the TLS certificate over SSH" >&2; exit 1; }
 
-subj="$(openssl x509 -in "$CERT" -noout -subject 2>/dev/null || true)"
-iss="$(openssl x509 -in "$CERT" -noout -issuer 2>/dev/null || true)"
+# openssl prints "subject=..." and "issuer=...". Compare the names, not the labels.
+subj="$(openssl x509 -in "$CERT" -noout -subject 2>/dev/null | cut -d= -f2- || true)"
+iss="$(openssl x509 -in "$CERT" -noout -issuer 2>/dev/null | cut -d= -f2- || true)"
 if [ -n "$subj" ] && [ "$subj" = "$iss" ]; then
   CURL=(curl -sS --max-time 20 --cacert "$CERT")
 else
