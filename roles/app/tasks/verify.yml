@@ -89,7 +89,7 @@
       Host: "{{ cloud1_public_host }}"
   register: pma_index
 
-- name: phpMyAdmin index.php must be phpMyAdmin, not a WordPress 404
+- name: Confirm the phpMyAdmin page is phpMyAdmin, not a WordPress 404
   ansible.builtin.assert:
     that:
       - "'phpMyAdmin' in pma_index.content"

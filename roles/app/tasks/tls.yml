@@ -1,7 +1,9 @@
 ---
 - name: Build subjectAltName for the self-signed certificate
   ansible.builtin.set_fact:
-    cloud1_cert_san: "{{ ('IP:' + cloud1_public_host) if cloud1_public_host is match('^[0-9.]+$') else ('DNS:' + cloud1_public_host + ',IP:' + cloud1_tls_ip) }}"
+    cloud1_cert_san: >-
+      {{ ('IP:' + cloud1_public_host) if cloud1_public_host is match('^[0-9.]+$')
+         else ('DNS:' + cloud1_public_host + ',IP:' + cloud1_tls_ip) }}
 
 - name: Check the certificate that is installed
   ansible.builtin.stat:
@@ -40,6 +42,7 @@
     or (cloud1_tls_mode == 'selfsigned'
         and (cloud1_cert_marker.content | default('') | b64decode | trim) != cloud1_cert_san)
   register: cloud1_cert_made
+  changed_when: true
 
 - name: Remember which name the self-signed certificate is for
   ansible.builtin.copy:

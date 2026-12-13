@@ -70,8 +70,9 @@ backup: setup
 restore: setup
 	$(need_real_host)
 	@test -n '$(FILE)' || { echo 'usage: make restore FILE=<a dump from make backup>'; exit 1; }
-	scp -q '$(FILE)' $(SSHUSER)@$(HOST):/tmp/restore.sql.gz
-	$(SSH) 'cloud1-restore /tmp/restore.sql.gz'
+	@remote=$$($(SSH) 'install -d -m 700 /srv/cloud-1/backups && mktemp --suffix=.sql.gz /srv/cloud-1/backups/restore-XXXXXX'); \
+	  scp -q '$(FILE)' $(SSHUSER)@$(HOST):"$$remote"; \
+	  $(SSH) "/usr/local/sbin/cloud1-restore '$$remote' && rm -f '$$remote'"
 
 # Developers only: rewrite docker-compose.yml (repo root) from the Ansible template.
 compose:
@@ -83,7 +84,8 @@ local: setup
 down:
 	./scripts/local-vm.sh down
 
-# ansible-core 2.20 rejects Python 3.8, which Ubuntu 20.04 ships.
+# Ubuntu 20.04 ships Python 3.8. ansible-core 2.20 refuses to manage it
+# (2.19 still accepts 3.8). Stay on 2.16–2.18.
 $(BIN)ansible:
 	python3 -m venv .venv
 	$(BIN)pip install 'ansible-core>=2.16,<2.19'

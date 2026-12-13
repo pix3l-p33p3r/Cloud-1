@@ -22,14 +22,20 @@ for name in cloud1-lb cloud1-mariadb cloud1-phpmyadmin ${nodes}; do
 done
 ok "load balancer, database and phpMyAdmin are running"
 
-# Only 80 and 443 may be open to the outside (SSH is checked by the firewall role).
-exposed="$(ss -tlnH | awk '{print $4}' | sed 's/.*://' | sort -un | grep -vE '^(22|80|443|53)$' || true)"
-for port in ${exposed}; do
-  case "${port}" in
-    3306|9000|8080) fail "host listens on :${port}; Docker bypasses UFW" ;;
+# From the internet, only 22, 80 and 443. Loopback listeners (resolved, local agents) do not count.
+while read -r addr; do
+  [ -n "${addr}" ] || continue
+  port="${addr##*:}"
+  host="${addr%:*}"
+  case "${host}" in
+    127.*|\[::1\]|::1|localhost) continue ;;
   esac
-done
-ok "no database or php-fpm port on the host"
+  case "${port}" in
+    22|80|443) ;;
+    *) fail "public listen on ${addr} (only 22, 80 and 443 may be open)" ;;
+  esac
+done < <(ss -tlnH | awk '{print $4}')
+ok "public listeners are only 22, 80 and 443"
 
 # The load balancer must really spread the requests.
 seen="$(for _ in $(seq 1 20); do curl -ksI --max-time 10 https://127.0.0.1/ | tr -d '\r' | awk -F': ' 'tolower($1)=="x-served-by"{print $2}'; done | sort -u)"

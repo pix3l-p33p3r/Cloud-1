@@ -116,7 +116,8 @@ wait_for_ssh() {
 
 up() {
   local count="${1:-1}" iface i ip
-  mkdir -p -m 700 "$CACHE"
+  mkdir -p "$CACHE"
+  chmod 700 "$CACHE"
   # /var/tmp is shared: refuse a directory that another user created.
   [[ -O "$CACHE" ]] || { echo "$CACHE is not owned by you" >&2; exit 1; }
   [[ -f "$KEY" ]] || ssh-keygen -q -t ed25519 -N '' -f "$KEY"

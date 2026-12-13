@@ -20,7 +20,7 @@
       ansible.builtin.assert:
         that:
           - (playbook_dir ~ '/.env') is file
-        fail_msg: No .env file. Run make setup (or make env for readable random passwords).
+        fail_msg: No .env file. Run make env (gitignored passwords; never commit them).
         quiet: true
 
     - name: Require every key in .env

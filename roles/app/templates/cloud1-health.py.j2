@@ -7,8 +7,6 @@
 - on a change (ok -> problem, problem -> ok) writes to the journal and, when ALERT_EMAIL and
   SMTP_HOST are set in /etc/cloud1/health.env, sends an e-mail to the administrator
 """
-import json
-import os
 import smtplib
 import ssl
 import subprocess
