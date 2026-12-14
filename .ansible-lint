@@ -2,6 +2,8 @@
 profile: basic
 exclude_paths:
   - .venv/
+  - .devenv/
+  - .direnv/
   - collections/
 skip_list:
   # cloud1_* is shared by every role on purpose. A per-role prefix would split one deployment.

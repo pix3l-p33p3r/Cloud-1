@@ -71,6 +71,12 @@ flowchart LR
 
 ## 🚀 Deploy (3 steps, one brain cell required)
 
+direnv loads the Nix shell in this directory (Python, Ansible 2.16–2.18, yamllint). Once per clone:
+
+```sh
+direnv allow
+```
+
 ```sh
 make env        # readable random logins → .env (never in git)
 make setup      # makes inventory/hosts.ini

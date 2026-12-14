@@ -3,6 +3,12 @@
 VMS ?= 1
 N ?= 2
 BIN := .venv/bin/
+# direnv activates the devenv venv, which already has the pinned Ansible.
+ifneq ($(VIRTUAL_ENV),)
+ifneq ($(wildcard $(VIRTUAL_ENV)/bin/ansible),)
+BIN := $(VIRTUAL_ENV)/bin/
+endif
+endif
 INV := inventory/hosts.ini
 CONFIG_DIR := $(or $(CLOUD1_CONFIG),$(HOME)/.config/cloud-1)
 

@@ -144,7 +144,12 @@ EOF
   done
 
   cd "$ROOT"
-  .venv/bin/ansible-playbook -i "$INVENTORY" playbook.yml \
+  if [[ -n "${VIRTUAL_ENV:-}" && -x "$VIRTUAL_ENV/bin/ansible-playbook" ]]; then
+    ansible_playbook="$VIRTUAL_ENV/bin/ansible-playbook"
+  else
+    ansible_playbook="$ROOT/.venv/bin/ansible-playbook"
+  fi
+  "$ansible_playbook" -i "$INVENTORY" playbook.yml \
     -e cloud1_domain= -e cloud1_tls_mode=selfsigned
 
   for i in $(seq "$count"); do
