@@ -159,6 +159,21 @@ Not covered on purpose: machine-level failure (single Droplet), automatic scalin
 5. After any change to roles: `ansible-playbook --syntax-check -i inventory/hosts.ini playbook.yml`, then `make local` (needs ~6 GB in `/goinfre`) and `make demo`.
 6. Commit messages: follow section 6.
 
+## 6b. Branch audit (all remote branches compared with `main`)
+
+`main` is a squash merge of PR #2, so ahead/behind counts of older branches are misleading. Each branch was compared file by file.
+
+| Branch | Unique content | Decision |
+|---|---|---|
+| `cursor/fix-code-review-issues-91f2` | SSH CIDR allowlist, stale-rule drop, IPv6 handling | Already in `main`, identical |
+| `cursor/bc-440081bd-…-5a4a` | Competing stale-CIDR logic (reads `/etc/ufw/user.rules`); old single-nginx `verify.yml` | Superseded. `main` keeps the 91f2 variant and the load-balancer-aware `verify.yml` (checks `:::` and `[::]:` publishers) |
+| `learning` | Autosync files only (`.cavemanrc`, `CLAUDE.md`, `.codegraph`, PDFs) | Not submission files, skipped |
+| `cursor/cloud-1-ansible-deploy-7ffe` | Original single-server layout (`app/docker-compose.yml`, `site.yml`, `init-secrets.sh`) | Superseded by the load-balancer layout |
+| `backup/pre-cleanup-20261212` | Older full copy of this work | `main` has a newer version of every file; README, RAPPORT and memes come from `restore-readme` |
+| `restore-readme` | Visual README, this file, memes, meme scripts | Merged into the combined branch |
+
+No code was ported from the superseded branches. Rule for agents: do not re-add `Cloud-1.subject.pdf`, `correction.pdf`, `.cavemanrc`, `CLAUDE.md` or `.codegraph/` to tracked files.
+
 ## 7. Commit history (read `git log` for the full messages)
 
 Every commit message states what changed, why, how it was verified, and the security impact. Order:

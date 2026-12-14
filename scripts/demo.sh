@@ -52,7 +52,7 @@ if [ "$(printf '%s\n' "$served" | grep -c .)" -ge 2 ]; then check "both nodes an
 echo "2. Page shows its server"
 page="$("${CURL[@]}" "$BASE/")"
 echo "$page" | grep -o 'Served by <strong>[^<]*' | sed 's/<strong>//; s/^/     /' | head -1
-if echo "$page" | grep -q 'cdn.jsdelivr.net/npm/normalize.css'; then check "CSS loaded from a CDN (jsDelivr)" ok; else check "CSS loaded from a CDN (jsDelivr)" no; fi
+if grep -q 'cdn.jsdelivr.net/npm/normalize.css' <<<"$page"; then check "CSS loaded from a CDN (jsDelivr)" ok; else check "CSS loaded from a CDN (jsDelivr)" no; fi
 
 echo "3. Admin session: 10 requests, the load balancer picks the node each time"
 "${CURL[@]}" -c "$JAR" -b "$JAR" -o /dev/null -H 'Cookie: wordpress_test_cookie=WP%20Cookie%20check' \
