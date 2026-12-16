@@ -110,7 +110,7 @@ MariaDB root           root                   Forest-Daisy-Pebble-73
    ├── .env                    passwords
    ├── hosts.ini               server IP
    ├── credentials.txt         from make creds / make deploy
-   └── backups/                from make backup
+   └── backups/                local copies from make backup (never ./backups)
 
  <repo>/.env             ──symlink──►  ~/.config/cloud-1/.env
  <repo>/inventory/hosts.ini ─symlink─►  ~/.config/cloud-1/hosts.ini
@@ -122,6 +122,8 @@ CLOUD1_CONFIG=/some/folder make …     # use another folder
 ```
 
 Existing real files are copied there once, never overwritten.
+
+`make backup` copies a dump into `~/.config/cloud-1/backups`, or `$CLOUD1_CONFIG/backups` if you moved the folder. The server keeps its own dumps in `/srv/cloud-1/backups`. There is no `./backups`.
 
 ### Passwords: ❌ Trash vs ✅ God-Tier
 
@@ -147,8 +149,8 @@ make creds          show logins again
 make check          is it alive?
 make demo           prove it to the evaluator
 make deploy N=4     more nodes (bigger is better, ladies)
-make backup         DB dump → ./backups
-make restore FILE=  DB back from the dead
+make backup         server /srv/cloud-1/backups → ~/.config/cloud-1/backups
+make restore FILE=  that local copy (or $CLOUD1_CONFIG/backups/…)
 make local / down   test in a VirtualBox VM
 ```
 
@@ -265,7 +267,7 @@ Alerts: `journalctl -u cloud1-health` always. E-mail only if `ALERT_EMAIL` + `SM
 
 ```
  Container crashes   → Docker restarts it            → nothing lost
- Data lost           → make restore FILE=backups/…   → lose < 24 h (nightly 03:15)
+ Data lost           → make restore FILE=~/.config/cloud-1/backups/…   → lose < 24 h (nightly 03:15 in /srv/cloud-1/backups)
  Whole machine dies  → ❌ not covered (one server). Pray. Or pay.
 ```
 
@@ -317,7 +319,7 @@ docker start cloud1-mariadb   # site: back, posts intact
 ```
 ✅ Fully automated (Ansible)           make deploy
 ✅ Reboot-proof                        restart: always · data in /srv/cloud-1/data
-✅ Many servers in parallel            one line per server in the inventory
+✅ Several servers in parallel        extra lines in the inventory. Ansible runs those hosts in parallel. Each host is a full stack.
 ✅ Only needs SSH + Python             Ubuntu 20.04-like is enough
 ✅ 1 process = 1 container             official images only
 ✅ DB not reachable from internet      no published port; make check fails otherwise
@@ -354,7 +356,7 @@ Changed a password, broke?   DB keeps its first one
 
 ![monkey](./ressource/memes/monkey-puppet.jpg)
 
-> ⚠️ **Honest limit.** The "servers" are web **nodes (containers)** on **one machine**. The client isn't paying for more. If the whole machine dies, the site dies. Add hosts to the inventory for real separate machines.
+> ⚠️ **Honest limit.** Subject "several servers" means extra lines in the inventory. Ansible runs those hosts in parallel, and each host is a full stack — own load balancer, own web nodes, own database. Not a shared cluster, Kevin. The two web nodes are containers on one machine, so a refresh can show a different server id and the same posts. If that machine dies, the site dies. The client isn't paying for a second box.
 
 ![trophy](./ressource/memes/trophy.jpg)
 
@@ -384,7 +386,7 @@ roles/app/templates/         compose · nginx lb · nginx node · health · back
 roles/app/files/             cloud1-node.php  (footer + CDN stylesheet)
 docker-compose.yml           readable copy of the template   (make compose)
 scripts/                     gen-env · show-creds · demo · eval-check · make-memes
-ressource/                   subject + correction PDFs, and the memes (yes, committed)
+ressource/                   memes only (yes, committed). No subject PDF. No correction PDF.
 RAPPORT.md                   every change + why (for humans and AI agents)
 ```
 
