@@ -1,0 +1,84 @@
+---
+- name: Set public hostname and URL
+  ansible.builtin.set_fact:
+    cloud1_public_host: "{{ cloud1_domain if cloud1_domain | length > 0 else (ansible_host | default(inventory_hostname)) }}"
+    cloud1_tls_ip: "{{ ansible_default_ipv4.address | default(ansible_host | default('127.0.0.1')) }}"
+    # The address shown in every page footer: the inventory IP, else the server's own.
+    cloud1_server_ip: >-
+      {{ ansible_host if (ansible_host | default('')) is match('^[0-9.]+$')
+         else ansible_default_ipv4.address | default('') }}
+
+- name: Set public HTTPS URL
+  ansible.builtin.set_fact:
+    cloud1_public_url: "https://{{ cloud1_public_host }}"
+
+- name: Create application and data directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - path: "{{ cloud1_app_dir }}"
+      owner: root
+      group: root
+      mode: "0755"
+    - path: "{{ cloud1_app_dir }}/docker/nginx-lb/conf"
+      owner: root
+      group: root
+      mode: "0755"
+    - path: "{{ cloud1_app_dir }}/docker/nginx-node/conf"
+      owner: root
+      group: root
+      mode: "0755"
+    - path: "{{ cloud1_app_dir }}/nodes"
+      owner: root
+      group: root
+      mode: "0755"
+    - path: "{{ cloud1_app_dir }}/phpmyadmin-html"
+      owner: root
+      group: root
+      mode: "0755"
+    - path: "{{ cloud1_backup_dir }}"
+      owner: root
+      group: root
+      mode: "0700"
+    - path: "{{ cloud1_data_dir }}"
+      owner: root
+      group: root
+      mode: "0755"
+    - path: "{{ cloud1_data_dir }}/wordpress"
+      owner: "33"
+      group: "33"
+      mode: "0755"
+    - path: "{{ cloud1_data_dir }}/mariadb"
+      owner: "999"
+      group: "999"
+      mode: "0750"
+    - path: "{{ cloud1_data_dir }}/certs"
+      owner: root
+      group: root
+      mode: "0700"
+
+- name: Install the nginx Dockerfiles
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/docker/{{ item }}/Dockerfile"
+    dest: "{{ cloud1_app_dir }}/docker/{{ item }}/Dockerfile"
+    mode: "0644"
+  loop:
+    - nginx-lb
+    - nginx-node
+
+- name: Install docker-compose.yml (one block per web node)
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ cloud1_app_dir }}/docker-compose.yml"
+    mode: "0644"
+
+- name: Install compose environment file
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ cloud1_app_dir }}/.env"
+    mode: "0600"
+  no_log: true

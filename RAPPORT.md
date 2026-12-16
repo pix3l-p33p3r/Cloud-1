@@ -15,7 +15,7 @@
 
 Why: the school grading sheet (`ressource/correction.pdf`) asks for 2 servers behind random redirection, a separate DB, a CDN stylesheet, shared sessions, synchronized uploads, scalability, HA, security, cost. The client's single Droplet is the only machine (no extra money), so "servers" are **containers (web nodes) on that one host**. This limit is stated in the README on purpose.
 
-## 1. Architecture (source of truth: `roles/app/templates/docker-compose.yml.j2`)
+## 1. Architecture (source of truth: `roles/stack/templates/docker-compose.yml.j2`)
 
 ```
 Internet ─80/443─► lb (nginx) ──random──► web-1 (nginx) ─► web-1-wp (php-fpm) ┐
@@ -27,7 +27,7 @@ Internet ─80/443─► lb (nginx) ──random──► web-1 (nginx) ─► w
 - Only `lb` publishes ports (80, 443). `verify.yml` fails the deploy if any other container publishes a host port.
 - `data` network is `internal: true`: the DB has no route to the internet.
 - Same `wp-config.php` (same auth salts) + same DB ⇒ an admin cookie is valid on every node. Same `wp-content` ⇒ an upload on one node exists on all.
-- Node identity: nginx sets `fastcgi_param CLOUD1_NODE web-N` and header `X-Served-By`; the mu-plugin `roles/app/files/cloud1-node.php` prints "Served by web-N (IP)" in the footer and enqueues `normalize.css` from `cdn.jsdelivr.net` (the CDN item).
+- Node identity: nginx sets `fastcgi_param CLOUD1_NODE web-N` and header `X-Served-By`; the mu-plugin `roles/web/files/cloud1-node.php` prints "Served by web-N (IP)" in the footer and enqueues `normalize.css` from `cdn.jsdelivr.net` (the CDN item).
 - `/_node/web-N/` on the lb reaches a single node (to show each node on its own).
 
 ## 2. Change log by file
@@ -37,7 +37,7 @@ Internet ─80/443─► lb (nginx) ──random──► web-1 (nginx) ─► w
 | --- | --- | --- |
 | `playbook.yml` | New pre-tasks: node count must be int in 2..6; every `.env` key required; reject `'`, `"`, `$`, `\`, spaces, `{{`/`}}` in values; password strength on public IPs | A bad `.env` value breaks Compose / shell / Jinja in confusing ways. Fail early with a clear message |
 | `group_vars/all/vars.yml` | `.env` parser trims whitespace/CRLF and strips one pair of quotes; new vars `cloud1_web_nodes` (2), `cloud1_backup_dir`, `cloud1_alert_email`, `cloud1_smtp_*` | Trailing spaces used to end up inside passwords |
-| `roles/app/templates/env.j2` | Compose env file, values single-quoted | Compose does not expand `$` in single quotes. (Validation guarantees no `'` in values) |
+| `roles/stack/templates/env.j2` | Compose env file, values single-quoted | Compose does not expand `$` in single quotes. (Validation guarantees no `'` in values) |
 
 Pitfall fixed during testing: passing `-e cloud1_web_nodes=2` gives the **string** `"2"`; the assert `cloud1_web_nodes | int == cloud1_web_nodes` failed. The Makefile now passes JSON: `-e '{"cloud1_web_nodes": 2}'`. Keep it that way.
 Pitfall 2: a regex with `"`, `$` inside a Jinja string broke templating. The pattern in `playbook.yml` uses `\x27 \x22 \x24 \x5c \x7b \x7d` escapes. Do not "simplify" it back.
@@ -129,16 +129,16 @@ Read this before changing anything that touches ports, secrets or the database. 
 | --- | --- | --- |
 | Public ports | Only 22, 80, 443 reachable. UFW default deny incoming | `roles/firewall` (UFW), `scripts/demo.sh` port scan |
 | Docker bypasses UFW | `DOCKER-USER` filter rebuilt in a fixed order; Docker start is never blocked | `roles/firewall` (colleague branch, kept) |
-| Published ports | Only `lb` publishes 80/443. Any other container with a host port fails the deploy | `roles/app/tasks/verify.yml`, `scripts/eval-check.sh` |
+| Published ports | Only `lb` publishes 80/443. Any other container with a host port fails the deploy | `roles/web/tasks/verify.yml`, `scripts/eval-check.sh` |
 | Database | No host port; `data` network is `internal: true` (no route out); reachable only from web nodes and phpMyAdmin | `docker-compose.yml.j2`, `verify.yml` (`:3306` not in `ss -tlnp`) |
 | SSH | Key login. Optional allowlist `cloud1_ssh_allowed_cidrs` (IPv4/IPv6) | `roles/firewall` |
 | Secrets in git | `.env`, `inventory/hosts.ini`, `credentials.txt`, keys, certs are gitignored and live in `~/.config/cloud-1/` | `.gitignore`, `scripts/link-config.sh`, `scripts/secrets-check.sh` |
-| Secrets on the server | Compose `.env` mode 0600, `no_log` on tasks that carry passwords, alert settings in `/etc/cloud1/health.env` mode 0600, TLS private key 0600 | `roles/app/tasks/main.yml`, `ops.yml`, `tls.yml` |
+| Secrets on the server | Compose `.env` mode 0600, `no_log` on tasks that carry passwords, alert settings in `/etc/cloud1/health.env` mode 0600, TLS private key 0600 | `roles/stack/tasks/main.yml`, `roles/web/tasks/ops.yml`, `roles/web/tasks/tls.yml` |
 | Input validation | Required keys present; no quotes, `$`, `\`, spaces or `{{ }}` in `.env` values; no WordPress user containing `admin`; on a public IP passwords are 8+ chars and differ from the login | `playbook.yml` pre_tasks |
 | Transport | HTTP redirects to HTTPS; TLS 1.2+; self-signed by default, Let's Encrypt with a domain; cert regenerated when the name changes | `nginx-lb.conf.j2`, `tls.yml` |
 | HTTP hardening | `server_tokens off`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`; dotfiles denied before the PHP location | `nginx-lb.conf.j2`, `nginx-node.conf.j2` |
 | Alert e-mail | SMTP STARTTLS verifies the server certificate (`ssl.create_default_context()`); fixes the Cursor security finding on PR #2 | `cloud1-health.py.j2` |
-| Images | Official images only, pinned tags | `docker-compose.yml.j2` |
+| Images | WordPress, MariaDB, and phpMyAdmin are pinned Hub images. The nginx load balancer and nginx node are thin images `FROM nginx:1.27-alpine` | `docker-compose.yml.j2`, `docker/nginx-lb/Dockerfile`, `docker/nginx-node/Dockerfile` |
 
 Not covered on purpose: machine-level failure (single Droplet), automatic scaling on traffic, a trusted CA certificate without a domain. See section 5.
 
@@ -153,7 +153,7 @@ Not covered on purpose: machine-level failure (single Droplet), automatic scalin
 ## 6. Rules for agents editing this repo
 
 1. Never commit `.env`, `inventory/hosts.ini`, `credentials.txt`, `backups/`, keys. Run `./scripts/secrets-check.sh`.
-2. Edit `roles/app/templates/docker-compose.yml.j2`, then run `make compose`. Check with `python3 scripts/render-compose.py --check`.
+2. Edit `roles/stack/templates/docker-compose.yml.j2`, then run `make compose`. Check with `python3 scripts/render-compose.py --check`.
 3. Pass `cloud1_web_nodes` as an **integer** (`-e '{"cloud1_web_nodes": 3}'`).
 4. Keep 1 process = 1 container and no published port except `lb` 80/443.
 5. After any change to roles: `ansible-playbook --syntax-check -i inventory/hosts.ini playbook.yml`, then `make local` (needs ~6 GB in `/goinfre`) and `make demo`.

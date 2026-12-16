@@ -78,6 +78,10 @@
     status_code: [200, 301, 302]
     headers:
       Host: "{{ cloud1_public_host }}"
+  retries: 10
+  delay: 3
+  register: pma_root
+  until: pma_root.status | default(0) in [200, 301, 302]
 
 - name: GET phpMyAdmin index.php
   ansible.builtin.uri:
@@ -87,7 +91,10 @@
     status_code: [200]
     headers:
       Host: "{{ cloud1_public_host }}"
+  retries: 10
+  delay: 3
   register: pma_index
+  until: pma_index.status | default(0) == 200
 
 - name: Confirm the phpMyAdmin page is phpMyAdmin, not a WordPress 404
   ansible.builtin.assert:

@@ -1,0 +1,26 @@
+---
+# state: present is `docker compose up` of these two services only.
+# It is not `down`, and remove_orphans stays off, so the load balancer and web nodes keep running.
+- name: Start MariaDB and phpMyAdmin
+  community.docker.docker_compose_v2:
+    project_src: "{{ cloud1_app_dir }}"
+    project_name: cloud1
+    state: present
+    services:
+      - mariadb
+      - phpmyadmin
+    pull: missing
+    remove_orphans: false
+    wait: true
+    wait_timeout: 300
+
+# The FPM image has no web server. Nginx needs a copy of the files for CSS and JS.
+# The container itself keeps the image's /var/www/html, which fastcgi_pass executes.
+- name: Publish phpMyAdmin files for the load balancer
+  ansible.builtin.command:
+    argv:
+      - docker
+      - cp
+      - cloud1-phpmyadmin:/var/www/html/.
+      - "{{ cloud1_app_dir }}/phpmyadmin-html"
+  changed_when: true

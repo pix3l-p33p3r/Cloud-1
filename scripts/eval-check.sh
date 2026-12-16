@@ -22,6 +22,27 @@ for name in cloud1-lb cloud1-mariadb cloud1-phpmyadmin ${nodes}; do
 done
 ok "load balancer, database and phpMyAdmin are running"
 
+# MariaDB and WordPress data must be bind-mounted under /srv/cloud-1/data.
+mount_source() {
+  local name="$1" dest="$2"
+  docker inspect -f "$(printf '{{range .Mounts}}{{if eq .Destination "%s"}}{{.Source}}{{end}}{{end}}' "${dest}")" "${name}" 2>/dev/null || true
+}
+require_data_mount() {
+  local name="$1" dest="$2" src
+  src="$(mount_source "${name}" "${dest}")"
+  case "${src}" in
+    /srv/cloud-1/data/*) ;;
+    *) fail "${name} ${dest} is not mounted under /srv/cloud-1/data (source: ${src:-none})" ;;
+  esac
+}
+require_data_mount cloud1-mariadb /var/lib/mysql
+wp_containers="$(docker ps --format '{{.Names}}' | grep -E '^cloud1-web-[0-9]+-wp$' || true)"
+[ -n "${wp_containers}" ] || fail "no WordPress container is running"
+for name in ${wp_containers}; do
+  require_data_mount "${name}" /var/www/html
+done
+ok "MariaDB and WordPress data are mounted under /srv/cloud-1/data"
+
 # From the internet, only 22, 80 and 443. Loopback listeners (resolved, local agents) do not count.
 while read -r addr; do
   [ -n "${addr}" ] || continue

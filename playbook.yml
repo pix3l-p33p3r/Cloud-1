@@ -133,4 +133,9 @@
     - common
     - docker
     - firewall
-    - app
+    - role: stack
+      tags: [db, web]
+    - role: db
+      tags: [db]
+    - role: web
+      tags: [web]

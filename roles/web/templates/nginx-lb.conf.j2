@@ -68,10 +68,27 @@ server {
     }
 
     # ^~ keeps the other locations from matching phpMyAdmin's files.
+    # PHP is fastcgi to the FPM container on 9000. Static files are the copy under /var/www.
     location ^~ {{ cloud1_pma_path }} {
-        proxy_pass http://phpmyadmin:80/;
-        proxy_set_header X-Forwarded-Prefix {{ cloud1_pma_path | regex_replace('/$', '') }};
-        proxy_redirect off;
+        root /var/www;
+        index index.php;
+
+        location ~ ^{{ cloud1_pma_path }}(.+\.php)$ {
+            try_files $uri =404;
+            include fastcgi_params;
+            fastcgi_pass phpmyadmin:9000;
+            fastcgi_param SCRIPT_FILENAME /var/www/html/$1;
+            # Same path the old Apache proxy saw after the prefix was stripped. PMA_ABSOLUTE_URI adds /phpmyadmin/ back.
+            fastcgi_param SCRIPT_NAME /$1;
+            fastcgi_param DOCUMENT_ROOT /var/www/html;
+            fastcgi_param REQUEST_URI /$1$is_args$args;
+            fastcgi_param HTTPS on;
+            fastcgi_index index.php;
+            fastcgi_buffers 16 16k;
+            fastcgi_buffer_size 32k;
+            fastcgi_hide_header X-Powered-By;
+            fastcgi_read_timeout 300s;
+        }
     }
 {% for n in range(1, cloud1_web_nodes + 1) %}
 
