@@ -10,6 +10,9 @@
     project_src: "{{ cloud1_app_dir }}"
     project_name: cloud1
     service: wpcli
+    # wpcli depends_on MariaDB. The db role already waited for a healthy database.
+    # no_deps keeps --tags web from starting MariaDB.
+    no_deps: true
     argv:
       - /bin/sh
       - -c
