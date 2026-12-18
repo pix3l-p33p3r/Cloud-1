@@ -1,4 +1,4 @@
-.PHONY: help env deploy demo check creds backup restore local down link setup compose
+.PHONY: help env pretest deploy demo check test eval creds backup restore local down link setup compose
 .DEFAULT_GOAL := help
 
 N ?= 2
@@ -6,8 +6,9 @@ VMS ?= 1
 
 help:
 	@printf '%s\n' \
-		'make env' \
-		'make deploy (N=4 adds web nodes)' \
+		'make pretest' \
+		'make deploy (asks for the server IP, N=4 adds web nodes)' \
+		'make test' \
 		'make demo' \
 		'make check' \
 		'make creds' \
@@ -19,6 +20,9 @@ help:
 env:
 	./scripts/env.sh $(if $(FORCE),--force)
 
+pretest:
+	./scripts/pretest.sh
+
 deploy:
 	./scripts/deploy.sh $(N)
 
@@ -27,6 +31,12 @@ demo:
 
 check:
 	./scripts/check.sh
+
+test:
+	./scripts/eval.sh
+
+eval:
+	./scripts/eval.sh
 
 creds:
 	./scripts/show-creds.sh $(if $(filter json,$(FORMAT)),--json)

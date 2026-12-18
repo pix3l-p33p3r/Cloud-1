@@ -7,6 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "${ROOT}/scripts/inventory.sh"
 # shellcheck source=ensure-ansible.sh
 source "${ROOT}/scripts/ensure-ansible.sh"
+cloud1_ask_host
 cloud1_need_real_host
 cloud1_ensure_collections
 
