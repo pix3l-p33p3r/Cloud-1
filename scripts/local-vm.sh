@@ -27,7 +27,6 @@ vm_names() {
   VBoxManage list vms | sed -n "s/^\"\($PREFIX-[0-9]*\)\".*/\1/p"
 }
 
-# Print the host-only interface for $NET, creating it if needed.
 hostonly_if() {
   local name
   name="$(VBoxManage list hostonlyifs |
@@ -116,6 +115,10 @@ wait_for_ssh() {
 
 up() {
   local count="${1:-1}" iface i ip
+  "$ROOT/scripts/link-config.sh"
+  # shellcheck source=ensure-ansible.sh
+  source "$ROOT/scripts/ensure-ansible.sh"
+  cloud1_ensure_collections
   mkdir -p "$CACHE"
   chmod 700 "$CACHE"
   # /var/tmp is shared: refuse a directory that another user created.
@@ -144,12 +147,7 @@ EOF
   done
 
   cd "$ROOT"
-  if [[ -n "${VIRTUAL_ENV:-}" && -x "$VIRTUAL_ENV/bin/ansible-playbook" ]]; then
-    ansible_playbook="$VIRTUAL_ENV/bin/ansible-playbook"
-  else
-    ansible_playbook="$ROOT/.venv/bin/ansible-playbook"
-  fi
-  "$ansible_playbook" -i "$INVENTORY" playbook.yml \
+  "$ANSIBLE_PLAYBOOK" -i "$INVENTORY" playbook.yml \
     -e cloud1_domain= -e cloud1_tls_mode=selfsigned
 
   for i in $(seq "$count"); do

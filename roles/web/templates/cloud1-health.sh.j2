@@ -1,0 +1,77 @@
+#!/bin/bash
+# Start a stopped stack container, reload the load balancer when one starts, probe HTTPS.
+# Journal only when the state changes. No e-mail.
+set -euo pipefail
+
+NODES={{ cloud1_web_nodes }}
+HOST="{{ cloud1_public_host }}"
+STATE="/run/cloud1-health.state"
+
+containers=(cloud1-lb cloud1-mariadb cloud1-phpmyadmin)
+n=1
+while [ "${n}" -le "${NODES}" ]; do
+  containers+=("cloud1-web-${n}")
+  n=$((n + 1))
+done
+n=1
+while [ "${n}" -le "${NODES}" ]; do
+  containers+=("cloud1-web-${n}-wp")
+  n=$((n + 1))
+done
+
+restarted=0
+problems=()
+for name in "${containers[@]}"; do
+  running="$(docker inspect -f '{% raw %}{{.State.Running}}{% endraw %}' "${name}" 2>/dev/null || true)"
+  case "${running}" in
+    true) ;;
+    *)
+      msg="${name} was not running"
+      if docker start "${name}" >/dev/null 2>&1; then
+        msg="${msg} (started again)"
+        restarted=1
+      fi
+      problems+=("${msg}")
+      ;;
+  esac
+done
+
+if [ "${restarted}" -eq 1 ]; then
+  docker exec cloud1-lb nginx -s reload >/dev/null 2>&1 || true
+fi
+
+errfile="$(mktemp)"
+trap 'rm -f "${errfile}"' EXIT
+http_code="$(curl -ksS --max-time 10 -o /dev/null -w '%{http_code}' -H "Host: ${HOST}" "https://127.0.0.1/" 2>"${errfile}" || true)"
+case "${http_code}" in
+  2[0-9][0-9]|3[0-9][0-9]) ;;
+  *)
+    detail="$(tr '\n' ' ' <"${errfile}" | sed 's/[[:space:]]*$//')"
+    if [ -z "${detail}" ]; then
+      detail="HTTP ${http_code:-000}"
+    fi
+    problems+=("the site does not answer over HTTPS: ${detail}")
+    ;;
+esac
+
+if [ "${#problems[@]}" -gt 0 ]; then
+  now=problem
+else
+  now=ok
+fi
+if [ -f "${STATE}" ]; then
+  before="$(tr -d '[:space:]' <"${STATE}")"
+else
+  before=ok
+fi
+if [ "${now}" != "${before}" ]; then
+  if [ "${now}" = problem ]; then
+    printf 'cloud1-health: PROBLEM: %s\n' "$(printf '%s\n' "${problems[@]}")"
+  else
+    printf 'cloud1-health: recovered: all containers run and the site answers\n'
+  fi
+fi
+printf '%s\n' "${now}" >"${STATE}"
+if [ "${now}" = problem ]; then
+  exit 1
+fi

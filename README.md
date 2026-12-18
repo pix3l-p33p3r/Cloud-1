@@ -17,8 +17,6 @@ One load balancer. Two web nodes. One database that no bot on Earth can touch.
 make env  →  put the IP in inventory/hosts.ini  →  make deploy  →  logins print on screen
 ```
 
-> 🤖 Cursor / AI agent? Skip the jokes, read **[RAPPORT.md](./RAPPORT.md)**: every change, every why.
-
 ---
 
 ## 🧠 The whole thing in one picture
@@ -364,6 +362,25 @@ Changed a password, broke?   DB keeps its first one
 
 ---
 
+## 📋 What the evaluator runs
+
+Ten Yes/No boxes on the [scale](https://www.42evalhub.com/data/specs/cloud-1.html). First No stops the defense.
+
+```
+1  WordPress      Site is WordPress. Refresh keeps the posts. Footer server id may change.
+2  Ports          From outside, 80 and 443 answer and the database does not. Port 22 stays open because the subject requires SSH.
+3  Second host    make deploy on a second machine. Same site.
+4  Idempotent     make deploy again. Still works.
+5  Roles          roles/web and roles/db are separate.
+6  Secrets        No passwords in git.
+7  Images         nginx:1.27-alpine, config copied last. WordPress, MariaDB, phpMyAdmin: official images.
+8  Containers     lb, nginx, php-fpm, MariaDB, and phpMyAdmin are separate containers on Docker networks.
+9  Volumes        WordPress and MariaDB are bind mounts under /srv/cloud-1/data. docker inspect shows them. docker volume ls lists named volumes, not these mounts.
+10 Up / restart   docker compose up starts all. docker compose restart <service> restarts one.
+```
+
+---
+
 ## 🧰 Rules the playbook enforces (so you can't be a moron)
 
 ```diff
@@ -385,16 +402,7 @@ playbook.yml                 common → docker → firewall → app
 roles/app/templates/         compose · nginx lb · nginx node · health · backup
 roles/app/files/             cloud1-node.php  (footer + CDN stylesheet)
 docker-compose.yml           readable copy of the template   (make compose)
-scripts/                     gen-env · show-creds · demo · eval-check · make-memes
-ressource/                   memes only (yes, committed). No subject PDF. No correction PDF.
-RAPPORT.md                   every change + why (for humans and AI agents)
-```
-
-### Memes missing?
-
-```sh
-./scripts/fetch-memes.sh      # downloads blank templates (curl) + writes captions (Pillow)
-python3 scripts/make-memes.py # only re-draw the captions
+scripts/                     gen-env · show-creds · demo · eval-check
 ```
 
 ![aliens](./ressource/memes/ancient-aliens.jpg)
@@ -406,5 +414,3 @@ python3 scripts/make-memes.py # only re-draw the captions
 ```
 DELETE THE SERVER.  A forgotten server = a surprise bill. Don't get f*cked by DigitalOcean.
 ```
-
-*Memes © their respective owners, used for a school project. Rant © me, at 3 AM.*

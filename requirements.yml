@@ -1,7 +1,4 @@
 ---
-# Control-node collections. Install with:
-#   ansible-galaxy collection install -r requirements.yml -p ./collections
-#
 # community.docker 5.x needs a newer ansible-core than many 42 workstations.
 collections:
   - name: community.docker

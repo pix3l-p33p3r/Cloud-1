@@ -1,7 +1,6 @@
 ---
-# Non-secret defaults. Credentials live only in .env at the repo root.
+# Non-secret defaults. Passwords live in ~/.config/cloud-1, not in git.
 
-# Parse .env (KEY=value, optional quotes) into a dictionary.
 # Lines are trimmed first, so trailing spaces and Windows line endings do not end up in a password.
 cloud1_env: >-
   {{ dict(lookup('ansible.builtin.file', playbook_dir ~ '/.env').splitlines()
@@ -21,15 +20,8 @@ cloud1_wp_user_password: "{{ cloud1_env.WP_USER_PASSWORD }}"
 cloud1_wp_user_email: "{{ cloud1_env.WP_USER_EMAIL }}"
 cloud1_letsencrypt_email: "{{ cloud1_env.LETSENCRYPT_EMAIL | default('', true) or cloud1_wp_admin_email }}"
 
-cloud1_alert_email: "{{ cloud1_env.ALERT_EMAIL | default('', true) }}"
-cloud1_smtp_host: "{{ cloud1_env.SMTP_HOST | default('', true) }}"
-cloud1_smtp_port: "{{ cloud1_env.SMTP_PORT | default('587', true) }}"
-cloud1_smtp_user: "{{ cloud1_env.SMTP_USER | default('', true) }}"
-cloud1_smtp_password: "{{ cloud1_env.SMTP_PASSWORD | default('', true) }}"
-
-# Web nodes behind the load balancer: separate nginx + php-fpm containers that share one
-# database and one WordPress folder. The correction asks for at least two. make scale N=3
-# changes it.
+# At least two web nodes that share one database and one WordPress folder.
+# make deploy N=4 adds more.
 cloud1_web_nodes: 2
 
 # Host ports of the load balancer. Change them only for a local test next to another web server.

@@ -11,7 +11,6 @@ need ss
 need docker
 need curl
 
-# Web nodes in the running stack (cloud1-web-1, cloud1-web-2, ...).
 nodes="$(docker ps --format '{{.Names}}' | grep -E '^cloud1-web-[0-9]+$' | sort -V || true)"
 [ "$(echo "${nodes}" | grep -c .)" -ge 2 ] || fail "fewer than two web nodes are running"
 ok "web nodes running: $(echo "${nodes}" | tr '\n' ' ')"
@@ -58,7 +57,6 @@ while read -r addr; do
 done < <(ss -tlnH | awk '{print $4}')
 ok "public listeners are only 22, 80 and 443"
 
-# The load balancer must really spread the requests.
 seen="$(for _ in $(seq 1 20); do curl -ksI --max-time 10 https://127.0.0.1/ | tr -d '\r' | awk -F': ' 'tolower($1)=="x-served-by"{print $2}'; done | sort -u)"
 [ "$(echo "${seen}" | grep -c .)" -ge 2 ] || fail "20 requests were all served by: ${seen:-nobody}"
 ok "requests reach: $(echo "${seen}" | tr '\n' ' ')"

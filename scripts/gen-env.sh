@@ -36,12 +36,10 @@ MYSQL_DATABASE=wordpress
 MYSQL_USER=$db_user
 MYSQL_PASSWORD=$(password)
 
-# WordPress administrator
 WP_ADMIN_USER=$wp_boss
 WP_ADMIN_PASSWORD=$(password)
 WP_ADMIN_EMAIL=$wp_boss@example.com
 
-# Second WordPress user (author)
 WP_USER=$wp_author
 WP_USER_PASSWORD=$(password)
 WP_USER_EMAIL=$wp_author@example.com
@@ -49,7 +47,7 @@ WP_USER_EMAIL=$wp_author@example.com
 # Only for Let's Encrypt. Empty means WP_ADMIN_EMAIL.
 LETSENCRYPT_EMAIL=
 
-# Optional: an e-mail for health alerts (needs the SMTP_* settings below). Leave empty to skip.
+# Optional mail settings. The health check does not send e-mail; it only writes to the journal.
 ALERT_EMAIL=
 SMTP_HOST=
 SMTP_PORT=587

@@ -29,35 +29,72 @@
   loop: "{{ ([22, ansible_port | default(22) | int] | unique) | product(cloud1_ssh_allowed_cidrs) | list }}"
   when: cloud1_ssh_allowed_cidrs | default([]) | length > 0
 
+# UFW prints IPv6 rules as "22/tcp (v6)" before ALLOW IN, and "Anywhere (v6)"
+# as the source. Strip " (v6)" before comparing. Delete higher numbers first.
+# A source still on the allowlist is kept, including the SSH rule in use.
 - name: Drop SSH allows whose source is no longer in the CIDR allowlist
   when: cloud1_ssh_allowed_cidrs | default([]) | length > 0
   ansible.builtin.shell: |
     set -euo pipefail
-    python3 - <<'PY'
-    import re, subprocess
-    allowed = set({{ cloud1_ssh_allowed_cidrs | to_json }})
-    ports = set({{ [22, ansible_port | default(22) | int] | unique | to_json }})
-    status = subprocess.check_output(["ufw", "status", "numbered"], text=True)
-    stale = []
-    # UFW prints IPv6 rules as "22/tcp (v6)" before ALLOW IN, and "Anywhere (v6)"
-    # as the source. Python 3.8 (Ubuntu 20.04) has no str.removesuffix.
-    rule = re.compile(r"\[\s*(\d+)\]\s+(\d+)/tcp(?:\s+\(v6\))?\s+ALLOW IN\s+(.+)$")
-    v6_suffix = " (v6)"
-    for line in status.splitlines():
-        match = rule.match(line.strip())
-        if not match:
-            continue
-        number, port, source = int(match.group(1)), int(match.group(2)), match.group(3).strip()
-        if port not in ports:
-            continue
-        if source.endswith(v6_suffix):
-            source = source[: -len(v6_suffix)]
-        if source not in allowed:
-            stale.append(number)
-    for number in sorted(stale, reverse=True):
-        subprocess.check_call(["ufw", "--force", "delete", str(number)])
-    print(len(stale))
-    PY
+    if [ -z "${CLOUD1_SSH_CIDRS}" ] || [ -z "${CLOUD1_SSH_PORTS}" ]; then
+      echo "refusing to edit UFW SSH rules without an allowlist and a port list" >&2
+      printf '0\n'
+      exit 0
+    fi
+    status="$(ufw status numbered)"
+    stale="$(printf '%s\n' "${status}" | awk -v allowed="${CLOUD1_SSH_CIDRS}" -v ports="${CLOUD1_SSH_PORTS}" '
+      function trim(s) {
+        sub(/^[[:space:]]+/, "", s)
+        sub(/[[:space:]]+$/, "", s)
+        return s
+      }
+      function listed(item, list,    n, i, a) {
+        n = split(list, a, /[[:space:]]+/)
+        for (i = 1; i <= n; i++) if (a[i] == item) return 1
+        return 0
+      }
+      {
+        line = $0
+        sub(/^[[:space:]]+/, "", line)
+        if (!match(line, /^\[[[:space:]]*[0-9]+\]/)) next
+        num = substr(line, RSTART, RLENGTH)
+        gsub(/[^0-9]/, "", num)
+        rest = trim(substr(line, RSTART + RLENGTH))
+        if (rest !~ /^[0-9]+\/tcp/) next
+        port = rest
+        sub(/\/tcp.*/, "", port)
+        if (!listed(port, ports)) next
+        sub(/^[0-9]+\/tcp[[:space:]]*/, "", rest)
+        sub(/^\(v6\)[[:space:]]*/, "", rest)
+        if (rest !~ /^ALLOW IN[[:space:]]/) next
+        sub(/^ALLOW IN[[:space:]]+/, "", rest)
+        source = trim(rest)
+        suffix = " (v6)"
+        slen = length(suffix)
+        if (length(source) >= slen && substr(source, length(source) - slen + 1, slen) == suffix)
+          source = trim(substr(source, 1, length(source) - slen))
+        if (source == "" || listed(source, allowed)) next
+        print num
+      }
+    ')"
+    count=0
+    if [ -n "${stale}" ]; then
+      while IFS= read -r number; do
+        [ -n "${number}" ] || continue
+        case "${number}" in
+          *[!0-9]*|"")
+            echo "refusing to delete non-numeric ufw rule: ${number}" >&2
+            exit 1
+            ;;
+        esac
+        ufw --force delete "${number}" >/dev/null || exit 1
+        count=$((count + 1))
+      done < <(printf '%s\n' "${stale}" | sort -nr)
+    fi
+    printf '%s\n' "${count}"
+  environment:
+    CLOUD1_SSH_CIDRS: "{{ cloud1_ssh_allowed_cidrs | join(' ') }}"
+    CLOUD1_SSH_PORTS: "{{ [22, ansible_port | default(22) | int] | unique | join(' ') }}"
   args:
     executable: /bin/bash
   register: cloud1_ssh_stale

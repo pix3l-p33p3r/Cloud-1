@@ -1,24 +1,4 @@
 ---
-# What keeps the site up and recoverable: a health check every minute, a nightly database
-# dump, and a restore command.
-- name: Create the health check configuration folder
-  ansible.builtin.file:
-    path: /etc/cloud1
-    state: directory
-    mode: "0700"
-
-- name: Write the alert settings (e-mail is optional)
-  ansible.builtin.copy:
-    dest: /etc/cloud1/health.env
-    mode: "0600"
-    content: |
-      ALERT_EMAIL={{ cloud1_alert_email }}
-      SMTP_HOST={{ cloud1_smtp_host }}
-      SMTP_PORT={{ cloud1_smtp_port }}
-      SMTP_USER={{ cloud1_smtp_user }}
-      SMTP_PASSWORD={{ cloud1_smtp_password }}
-  no_log: true
-
 - name: Install the health check, backup and restore commands
   ansible.builtin.template:
     src: "{{ item.src }}"
@@ -27,7 +7,7 @@
     group: root
     mode: "0750"
   loop:
-    - { src: cloud1-health.py.j2, dest: cloud1-health }
+    - { src: cloud1-health.sh.j2, dest: cloud1-health }
     - { src: cloud1-backup.sh.j2, dest: cloud1-backup }
     - { src: cloud1-restore.sh.j2, dest: cloud1-restore }
 

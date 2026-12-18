@@ -11,25 +11,84 @@ INV="$ROOT/inventory/hosts.ini"
 val() { grep -E "^$1=" "$ENV_FILE" | head -1 | cut -d= -f2- | sed -e "s/^['\"]//" -e "s/['\"]\$//" | tr -d '\r '; }
 hosts() { sed -n 's/.*ansible_host=\([^ ]*\).*/\1/p' "$INV" 2>/dev/null; }
 
+json_escape() {
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\n'/\\n}
+  s=${s//$'\r'/\\r}
+  s=${s//$'\t'/\\t}
+  printf '%s' "$s"
+}
+
+json_creds_shell() {
+  local ip first=1
+  printf '{\n  "servers": ['
+  while IFS= read -r ip; do
+    [ -n "${ip}" ] || continue
+    if [ "${first}" -eq 1 ]; then
+      first=0
+    else
+      printf ','
+    fi
+    printf '\n    {"ip": "%s", "site": "https://%s/", "wp_admin": "https://%s/wp-admin/", "phpmyadmin": "https://%s/phpmyadmin/"}' \
+      "$(json_escape "${ip}")" "$(json_escape "${ip}")" "$(json_escape "${ip}")" "$(json_escape "${ip}")"
+  done < <(hosts)
+  if [ "${first}" -eq 1 ]; then
+    printf '],\n'
+  else
+    printf '\n  ],\n'
+  fi
+  printf '  "wordpress": {\n'
+  printf '    "admin": {"user": "%s", "password": "%s"},\n' \
+    "$(json_escape "$(val WP_ADMIN_USER)")" "$(json_escape "$(val WP_ADMIN_PASSWORD)")"
+  printf '    "author": {"user": "%s", "password": "%s"}\n' \
+    "$(json_escape "$(val WP_USER)")" "$(json_escape "$(val WP_USER_PASSWORD)")"
+  printf '  },\n'
+  printf '  "database": {"name": "%s", "user": "%s", "password": "%s", "root_password": "%s"},\n' \
+    "$(json_escape "$(val MYSQL_DATABASE)")" "$(json_escape "$(val MYSQL_USER)")" \
+    "$(json_escape "$(val MYSQL_PASSWORD)")" "$(json_escape "$(val MYSQL_ROOT_PASSWORD)")"
+  printf '  "phpmyadmin": {"user": "%s", "password": "%s"}\n' \
+    "$(json_escape "$(val MYSQL_USER)")" "$(json_escape "$(val MYSQL_PASSWORD)")"
+  printf '}\n'
+}
+
+json_creds_jq() {
+  local servers='[]' ip
+  while IFS= read -r ip; do
+    [ -n "${ip}" ] || continue
+    servers="$(jq -c --arg ip "${ip}" \
+      '. + [{ip:$ip, site:("https://"+$ip+"/"), wp_admin:("https://"+$ip+"/wp-admin/"), phpmyadmin:("https://"+$ip+"/phpmyadmin/")}]' \
+      <<<"${servers}")"
+  done < <(hosts)
+  jq -n \
+    --argjson servers "${servers}" \
+    --arg admin_user "$(val WP_ADMIN_USER)" \
+    --arg admin_password "$(val WP_ADMIN_PASSWORD)" \
+    --arg author_user "$(val WP_USER)" \
+    --arg author_password "$(val WP_USER_PASSWORD)" \
+    --arg db_name "$(val MYSQL_DATABASE)" \
+    --arg db_user "$(val MYSQL_USER)" \
+    --arg db_password "$(val MYSQL_PASSWORD)" \
+    --arg root_password "$(val MYSQL_ROOT_PASSWORD)" \
+    '{
+      servers: $servers,
+      wordpress: {
+        admin: {user: $admin_user, password: $admin_password},
+        author: {user: $author_user, password: $author_password}
+      },
+      database: {name: $db_name, user: $db_user, password: $db_password, root_password: $root_password},
+      phpmyadmin: {user: $db_user, password: $db_password}
+    }'
+}
+
 mode="${1:-table}"
 if [ "$mode" = "--json" ]; then
-  python3 - "$ENV_FILE" "$INV" <<'PY'
-import json, re, sys
-env = {}
-for line in open(sys.argv[1]):
-    m = re.match(r"([A-Z][A-Z0-9_]*)=(.*)", line.strip())
-    if m:
-        env[m.group(1)] = m.group(2).strip("'\"")
-hosts = re.findall(r"ansible_host=(\S+)", open(sys.argv[2]).read()) if len(sys.argv) > 2 else []
-out = {"servers": [{"ip": h, "site": f"https://{h}/", "wp_admin": f"https://{h}/wp-admin/",
-                    "phpmyadmin": f"https://{h}/phpmyadmin/"} for h in hosts],
-       "wordpress": {"admin": {"user": env["WP_ADMIN_USER"], "password": env["WP_ADMIN_PASSWORD"]},
-                     "author": {"user": env["WP_USER"], "password": env["WP_USER_PASSWORD"]}},
-       "database": {"name": env["MYSQL_DATABASE"], "user": env["MYSQL_USER"], "password": env["MYSQL_PASSWORD"],
-                    "root_password": env["MYSQL_ROOT_PASSWORD"]},
-       "phpmyadmin": {"user": env["MYSQL_USER"], "password": env["MYSQL_PASSWORD"]}}
-print(json.dumps(out, indent=2))
-PY
+  if command -v jq >/dev/null 2>&1; then
+    json_creds_jq
+  else
+    json_creds_shell
+  fi
   exit 0
 fi
 

@@ -9,6 +9,10 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+"$ROOT/scripts/link-config.sh"
+# shellcheck source=inventory.sh
+source "$ROOT/scripts/inventory.sh"
+cloud1_need_real_host
 IP="${1:-$(sed -n 's/.*ansible_host=\([^ ]*\).*/\1/p' "$ROOT/inventory/hosts.ini" | head -1)}"
 SSHUSER="$(sed -n 's/.*ansible_user=\([^ ]*\).*/\1/p' "$ROOT/inventory/hosts.ini" | head -1)"
 SSHUSER="${SSHUSER:-root}"

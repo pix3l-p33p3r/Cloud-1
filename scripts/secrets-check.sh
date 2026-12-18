@@ -19,17 +19,34 @@ fail() {
 FAILED=0
 mapfile -t TRACKED < <(git ls-files)
 
+# 192.0.2.0/24, 198.51.100.0/24, and 203.0.113.0/24 are the RFC 5737 documentation ranges.
 in_doc_net() {
-  python3 - "$1" <<'PY'
-import ipaddress, sys
-ip = ipaddress.ip_address(sys.argv[1])
-docs = [
-    ipaddress.ip_network("192.0.2.0/24"),
-    ipaddress.ip_network("198.51.100.0/24"),
-    ipaddress.ip_network("203.0.113.0/24"),
-]
-sys.exit(0 if any(ip in net for net in docs) else 1)
-PY
+  local ip="$1" o1 o2 o3 o4 extra o
+  extra=""
+  IFS=. read -r o1 o2 o3 o4 extra <<EOF
+${ip}
+EOF
+  [ -z "${extra}" ] || return 1
+  [ -n "${o1}" ] && [ -n "${o2}" ] && [ -n "${o3}" ] && [ -n "${o4}" ] || return 1
+  for o in "${o1}" "${o2}" "${o3}" "${o4}"; do
+    case "${o}" in
+      ''|*[!0-9]*) return 1 ;;
+      0[0-9]*) return 1 ;;
+    esac
+    if [ "${o}" -gt 255 ]; then
+      return 1
+    fi
+  done
+  if [ "${o1}" = 192 ] && [ "${o2}" = 0 ] && [ "${o3}" = 2 ]; then
+    return 0
+  fi
+  if [ "${o1}" = 198 ] && [ "${o2}" = 51 ] && [ "${o3}" = 100 ]; then
+    return 0
+  fi
+  if [ "${o1}" = 203 ] && [ "${o2}" = 0 ] && [ "${o3}" = 113 ]; then
+    return 0
+  fi
+  return 1
 }
 
 for path in "${TRACKED[@]}"; do
