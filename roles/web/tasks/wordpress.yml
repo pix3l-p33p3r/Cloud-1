@@ -36,12 +36,14 @@
       WP_USER_PASSWORD: "{{ cloud1_wp_user_password | string }}"
     cleanup: true
     tty: false
-    interactive: false
+    # A fresh server gets Docker Compose 5 from docker-compose-plugin.
+    # interactive: false makes community.docker add --no-interactive, which
+    # Compose 5 rejects, so wp-cli never starts. Leave the module default.
   no_log: true
   register: wp_setup
   retries: 20
   delay: 5
-  until: wp_setup.rc is defined and wp_setup.rc == 0
+  until: wp_setup.rc | default(1) == 0
   failed_when: false
   changed_when: >-
     (wp_setup.stdout | default('')) is search("WordPress installed|Created user|Updated '")
@@ -51,5 +53,9 @@
   ansible.builtin.assert:
     that:
       - wp_setup.rc | default(1) == 0
-    fail_msg: "wp-cli failed: {{ wp_setup.stderr | default(wp_setup.msg | default('no output')) }}"
+    fail_msg: >-
+      wp-cli failed: {{ wp_setup.stderr | default(wp_setup.msg | default('no output')) }}
+      {% if 'database connection' in (wp_setup.stderr | default('')) %}
+      MariaDB refuses the password in .env. On the server, remove {{ cloud1_data_dir }}/mariadb and deploy again. That deletes the database only. Files in {{ cloud1_data_dir }}/wordpress stay.
+      {% endif %}
     quiet: true
