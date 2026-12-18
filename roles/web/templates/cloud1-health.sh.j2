@@ -54,7 +54,7 @@ case "${http_code}" in
     ;;
 esac
 
-if [ "${#problems[@]}" -gt 0 ]; then
+{% raw %}if [ "${#problems[@]}" -gt 0 ]; then{% endraw %}
   now=problem
 else
   now=ok
