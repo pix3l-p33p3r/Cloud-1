@@ -1,4 +1,4 @@
-.PHONY: help env pretest deploy demo check test eval creds backup restore local down link setup compose
+.PHONY: help env pretest deploy demo check test creds backup restore local down compose
 .DEFAULT_GOAL := help
 
 N ?= 2
@@ -7,6 +7,7 @@ VMS ?= 1
 help:
 	@printf '%s\n' \
 		'make pretest' \
+		'make env (FORCE=1 replaces passwords)' \
 		'make deploy (asks for the server IP, N=4 adds web nodes)' \
 		'make test' \
 		'make demo' \
@@ -35,9 +36,6 @@ check:
 test:
 	./scripts/eval.sh
 
-eval:
-	./scripts/eval.sh
-
 creds:
 	./scripts/show-creds.sh $(if $(filter json,$(FORMAT)),--json)
 
@@ -52,12 +50,6 @@ local:
 
 down:
 	./scripts/local-vm.sh down
-
-link:
-	./scripts/link-config.sh
-
-setup:
-	./scripts/ensure-ansible.sh
 
 compose:
 	./scripts/render-compose.sh
