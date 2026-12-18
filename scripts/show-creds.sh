@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ENV_FILE="$ROOT/.env"
 INV="$ROOT/inventory/hosts.ini"
-[ -f "$ENV_FILE" ] || { echo "No .env. Run: make env" >&2; exit 1; }
+[ -f "$ENV_FILE" ] || { echo "No .env. Run: make deploy" >&2; exit 1; }
 
 val() { grep -E "^$1=" "$ENV_FILE" | head -1 | cut -d= -f2- | sed -e "s/^['\"]//" -e "s/['\"]\$//" | tr -d '\r '; }
 hosts() { sed -n 's/.*ansible_host=\([^ ]*\).*/\1/p' "$INV" 2>/dev/null; }

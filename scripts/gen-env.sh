@@ -8,8 +8,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ENV_FILE="${ENV_FILE:-$ROOT/.env}"
 
-if [[ -f "$ENV_FILE" && "${1:-}" != "--force" ]] && ! grep -qxE 'MYSQL_ROOT_PASSWORD=root' "$ENV_FILE"; then
-  echo ".env already holds custom passwords. Keep it, or run: scripts/gen-env.sh --force" >&2
+if [[ -f "$ENV_FILE" && "${1:-}" != "--force" ]]; then
+  echo ".env already holds passwords. Keep it, or run: make env FORCE=1" >&2
   exit 1
 fi
 

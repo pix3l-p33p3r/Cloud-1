@@ -1,7 +1,6 @@
 # Credentials and local inventory (never commit real hosts or passwords)
 .env
 .env.*
-!.env.example
 inventory/hosts.ini
 inventory/hosts
 inventory/local.ini

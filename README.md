@@ -14,7 +14,7 @@ One load balancer. Two web nodes. One database that no bot on Earth can touch.
 **One command.** Because your hands are not a deployment tool, Kevin.
 
 ```
-make env  →  put the IP in inventory/hosts.ini  →  make deploy  →  logins print on screen
+make deploy  →  paste the server IP when it asks  →  logins print on screen
 ```
 
 ---
@@ -76,10 +76,7 @@ direnv allow
 ```
 
 ```sh
-make env        # readable random logins → .env (never in git)
-make setup      # makes inventory/hosts.ini
-# edit it:      cloud1-1 ansible_host=<IP> ansible_user=root
-make deploy     # go touch grass for 5 minutes
+make deploy     # writes passwords outside git, asks for the IP, then installs
 ```
 
 ![waiting](./ressource/memes/waiting-skeleton.jpg)
@@ -92,14 +89,14 @@ Server <IP>
   wp-admin     https://<IP>/wp-admin/
   phpMyAdmin   https://<IP>/phpmyadmin/
 
-SERVICE                USER                   PASSWORD
-WordPress admin        clever_seal            Maple-Harbor-Island-67
-WordPress author       brave_otter            Cedar-Ocean-Lemon-42
-phpMyAdmin / MariaDB   db_koala               River-Amber-Coral-18
-MariaDB root           root                   Forest-Daisy-Pebble-73
+SERVICE                USER         PASSWORD
+WordPress admin        <generated>  <generated>
+WordPress author       <generated>  <generated>
+phpMyAdmin / MariaDB   <generated>  <generated>
+MariaDB root           root         <generated>
 ```
 
-*(fake, relax. yours are random, saved in gitignored `credentials.txt`. `make creds FORMAT=json` for the nerds.)*
+Yours are random, saved in gitignored `credentials.txt`. `make creds FORMAT=json` prints them again.
 
 ### 🔒 Your secrets never live in the repo (so a wipe can't nuke them)
 
@@ -123,14 +120,7 @@ Existing real files are copied there once, never overwritten.
 
 `make backup` copies a dump into `~/.config/cloud-1/backups`, or `$CLOUD1_CONFIG/backups` if you moved the folder. The server keeps its own dumps in `/srv/cloud-1/backups`. There is no `./backups`.
 
-### Passwords: ❌ Trash vs ✅ God-Tier
-
-```diff
-- MYSQL_PASSWORD=admin123
-- WP_ADMIN_USER=admin
-+ MYSQL_PASSWORD=River-Amber-Coral-18
-+ WP_ADMIN_USER=clever_seal
-```
+Passwords are random words written outside the repo. On a public server the playbook rejects a password that matches the login.
 
 ![kermit](./ressource/memes/evil-kermit.jpg)
 
@@ -141,8 +131,8 @@ Existing real files are copied there once, never overwritten.
 ## 🎮 Every command
 
 ```
-make env            random logins
-make deploy         install + show logins
+make env            new passwords, only if you have none (FORCE=1 replaces them)
+make deploy         create passwords if needed, ask for the IP, install
 make creds          show logins again
 make check          is it alive?
 make demo           prove it to the evaluator

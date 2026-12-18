@@ -2,7 +2,12 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CONFIG="${CLOUD1_CONFIG:-$HOME/.config/cloud-1}"
 "${ROOT}/scripts/link-config.sh"
+if [ ! -f "$CONFIG/.env" ]; then
+  echo "No passwords yet. Running make env (written outside git)."
+  "${ROOT}/scripts/env.sh"
+fi
 # shellcheck source=inventory.sh
 source "${ROOT}/scripts/inventory.sh"
 # shellcheck source=ensure-ansible.sh

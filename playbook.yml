@@ -20,7 +20,7 @@
       ansible.builtin.assert:
         that:
           - (playbook_dir ~ '/.env') is file
-        fail_msg: No .env file. Run make env (gitignored passwords; never commit them).
+        fail_msg: No .env file. make deploy writes a gitignored one. Never commit it.
         quiet: true
 
     - name: Require every key in .env
@@ -39,7 +39,7 @@
       ansible.builtin.assert:
         that:
           - cloud1_required_keys | difference(cloud1_env.keys() | list) | length == 0
-        fail_msg: ".env is missing: {{ cloud1_required_keys | difference(cloud1_env.keys() | list) | join(', ') }}. Compare it with .env.example."
+        fail_msg: ".env is missing: {{ cloud1_required_keys | difference(cloud1_env.keys() | list) | join(', ') }}. Run make env."
         quiet: true
 
     # A quote, $, backslash, space or {{ in a value would be read differently by Compose, the
@@ -87,7 +87,7 @@
           - "'admin' not in cloud1_wp_admin_user | lower"
           - "'admin' not in cloud1_wp_user | lower"
         fail_msg: >-
-          Check .env (see .env.example): every key set, no empty password, and
+          Check .env: every key set, no empty password, and
           no 'admin' inside a WordPress username.
         quiet: true
 
